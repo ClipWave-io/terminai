@@ -92,7 +92,7 @@ const api = {
     /** Where TerminAI Browser shows inside the window (the browser pane), or null; and Pop out (false) / back in (true). */
     fullPane: (rect: {x: number; y: number; width: number; height: number; visible: boolean} | null): Promise<void> => ipcRenderer.invoke('chromium:pane', rect),
     fullInPane: (on: boolean): Promise<void> => ipcRenderer.invoke('chromium:inPane', on),
-    importChrome: (from?: string): Promise<{ cookies: number; passwords: number; bookmarks: boolean; profile: string }> => ipcRenderer.invoke('chromium:import', from),
+    importChrome: (from?: string): Promise<{ cookies: number; passwords: number; bookmarks: boolean; profile: string; sites?: number }> => ipcRenderer.invoke('chromium:import', from),
     chromeProfiles: (): Promise<{ dir: string; name: string }[]> => ipcRenderer.invoke('chromium:chromeProfiles'),
     openFullDiskAccess: (): Promise<void> => ipcRenderer.invoke('app:full-disk-access'),
     onFullClose: (cb: () => void): (() => void) => { const h = () => cb(); ipcRenderer.on('chromium:closePane', h); return () => { ipcRenderer.removeListener('chromium:closePane', h) } },

@@ -72,7 +72,7 @@ export function WelcomeSheet({ onDismiss, onSignIn }: Props): JSX.Element {
       {step === 5 && <>
         <div className="onb-icons" aria-hidden="true"><span>◎</span><span>⚿</span><span>★</span></div>
         <h1>Your logins in TerminAI Browser</h1>
-        <p className="onb-lead">TerminAI Browser is where your agents use websites with Claude in Chrome. Bring your Chrome logins, saved passwords and bookmarks over, so sites open signed in. It stays on this Mac.</p>
+        <p className="onb-lead">TerminAI Browser is where your agents use websites with Claude in Chrome. Bring your Chrome logins and saved passwords over, from every Chrome profile, so sites open signed in. New ones follow by themselves. It stays on this Mac.</p>
         <ChromeImport big />
         <div className="onb-row"><button className="onb-ghost" onClick={onDismiss}>Start using TerminAI</button></div>
         <small className="onb-foot">You can do this any time in Settings › General › Logins from Chrome.</small>

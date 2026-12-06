@@ -1,5 +1,5 @@
 import { app, screen, type BrowserWindow } from 'electron'
-import { importFromChrome, chromeProfiles, checkChromeAccess, type ImportResult } from './chrome-import'
+import { syncFromChrome, syncDue, chromeProfiles, checkChromeAccess, type ImportResult } from './chrome-import'
 import { spawn, execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync, readFileSync, readdirSync, writeFileSync, renameSync, rmSync } from 'node:fs'
@@ -190,6 +190,7 @@ export function createChromium(window: () => BrowserWindow | null) {
       else { publish({ inPane: false }); writeGlue() }
     }
     publish({ state: 'running', endpoint })
+    void autoSync()
     return status
   }
 
@@ -200,7 +201,7 @@ export function createChromium(window: () => BrowserWindow | null) {
     await rm(`${glueFile}.ack`, { force: true }); await nativeHosts().catch(() => {}); await preinstall().catch(() => {})
     spawn(binary, [`--user-data-dir=${profile}`, `--remote-debugging-port=${BROWSER.port}`, '--remote-debugging-address=127.0.0.1', '--no-first-run', '--no-default-browser-check'],
       { detached: true, stdio: 'ignore', env: { ...process.env, DYLD_INSERT_LIBRARIES: glueLib, TERMINAI_GLUE_FILE: glueFile } }).unref()
-    if (await waitAlive(20_000)) { follow(); publish({ state: 'running', endpoint, inPane: false }) }
+    if (await waitAlive(20_000)) { follow(); publish({ state: 'running', endpoint, inPane: false }); void autoSync() }
   }
 
   /** The browser window takes the right half of the TerminAI window, the way the Files pane sits beside the tabs. */
@@ -250,20 +251,26 @@ export function createChromium(window: () => BrowserWindow | null) {
     } catch {}
   }
 
-  /** Import from Chrome: the browser closes (its files must not be in use), takes Chrome's logins, passwords and bookmarks, and opens again. */
+  /** Import from Chrome: Chrome's logins and passwords (every profile, or the one picked) go into the running browser, which stays open. */
+  const syncFile = join(root, 'chrome-sync.json')
+  let syncing: Promise<ImportResult> | null = null
   async function importChrome(from?: string): Promise<ImportResult> {
     // First whether Chrome's data can be read at all (Full Disk Access), before any download of the browser.
     await checkChromeAccess()
     await install()
-    const wasRunning = await alive()
-    if (wasRunning) {
-      execFile('/usr/bin/pkill', ['-TERM', '-f', binary])
-      for (let i = 0; i < 40 && await alive(); i++) await new Promise(r => setTimeout(r, 250))
-      await new Promise(r => setTimeout(r, 800))
-    }
-    try { return await importFromChrome(profile, from) }
-    finally { if (wasRunning) void open().catch(() => {}) }
+    if (!await alive()) { if (existsSync(glueLib)) await prewarm(); else await open(undefined, true) }
+    if (!await alive()) throw Error('TerminAI Browser did not start')
+    await syncing?.catch(() => {})
+    syncing = syncFromChrome(BROWSER.port, syncFile, { source: from, force: true })
+    try { return await syncing } finally { syncing = null }
   }
+  /** After the first import: new logins and passwords from Chrome follow by themselves while the browser runs. */
+  async function autoSync() {
+    if (syncing || !installed() || !await syncDue(syncFile).catch(() => false) || !await alive()) return
+    syncing = syncFromChrome(BROWSER.port, syncFile)
+    try { await syncing } catch {} finally { syncing = null }
+  }
+  setInterval(() => void autoSync(), 5 * 60_000).unref?.()
 
   return { open, install, current, registerMcp, setPane, setInPane, importChrome, chromeProfiles, prewarm, status: () => status }
 }

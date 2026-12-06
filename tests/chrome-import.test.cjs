@@ -1,17 +1,27 @@
-// Import from Chrome: values encrypted with Chrome's key come out encrypted with Chromium's (src/main/chrome-import.ts).
+// Import from Chrome: Chrome's encrypted values decrypted, cookie rows turned into DevTools cookies (src/main/chrome-import.ts).
 // Run: npx esbuild src/main/chrome-import.ts --bundle --platform=node --format=cjs --outfile=.chrome-import.cjs && node --test tests/chrome-import.test.cjs
-const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs'), os = require('node:os'), path = require('node:path'), crypto = require('node:crypto'), { execFileSync } = require('node:child_process')
-const { keyFrom, copyTable } = require(path.join(__dirname, '..', '.chrome-import.cjs'))
+const test = require('node:test'), assert = require('node:assert/strict'), path = require('node:path'), crypto = require('node:crypto')
+const { keyFrom, decrypt, toCdp, siteOf } = require(path.join(__dirname, '..', '.chrome-import.cjs'))
 const IV = Buffer.alloc(16, ' ')
-const enc = (key, text) => { const c = crypto.createCipheriv('aes-128-cbc', key, IV); return Buffer.concat([Buffer.from('v10'), c.update(text), c.final()]) }
-const dec = (key, blob) => { const d = crypto.createDecipheriv('aes-128-cbc', key, IV); return Buffer.concat([d.update(blob.subarray(3)), d.final()]).toString() }
-test('cookies re-encrypted with the browser key', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'imp-')), src = path.join(dir, 'Cookies'), dst = path.join(dir, 'out', 'Cookies')
-  fs.mkdirSync(path.dirname(dst))
-  const chrome = keyFrom('chrome-secret'), chromium = keyFrom('chromium-secret')
-  execFileSync('/usr/bin/sqlite3', [src, `create table cookies(host_key text, encrypted_value blob); insert into cookies values ('a.com', X'${enc(chrome, 'session=abc').toString('hex')}'), ('b.com', X'${enc(chrome, 'id=42').toString('hex')}');`])
-  const n = await copyTable(src, dst, 'cookies', 'encrypted_value', chrome, chromium)
-  assert.equal(n, 2)
-  const rows = execFileSync('/usr/bin/sqlite3', [dst, 'select host_key, hex(encrypted_value) from cookies order by host_key']).toString().trim().split('\n').map(r => r.split('|'))
-  assert.deepEqual(rows.map(([h, x]) => [h, dec(chromium, Buffer.from(x, 'hex'))]), [['a.com', 'session=abc'], ['b.com', 'id=42']])
+const enc = (key, buf) => { const c = crypto.createCipheriv('aes-128-cbc', key, IV); return Buffer.concat([Buffer.from('v10'), c.update(buf), c.final()]) }
+const key = keyFrom('chrome-secret')
+test('decrypts, dropping the host hash of cookie database 24', () => {
+  const hashed = Buffer.concat([crypto.createHash('sha256').update('.a.com').digest(), Buffer.from('session=abc')])
+  assert.equal(decrypt(enc(key, hashed), key, '.a.com'), 'session=abc')
+  assert.equal(decrypt(enc(key, Buffer.from('pw')), key), 'pw')
+  assert.equal(decrypt(enc(keyFrom('other'), Buffer.from('pw')), key), null)
+  assert.equal(decrypt(Buffer.from('v11xxxxxxxxxxxxxxxxx'), key), null)
+})
+test('cookie rows become DevTools cookies', () => {
+  const future = (Date.now() / 1000 + 86400 + 11644473600) * 1e6
+  const row = { host_key: '.a.com', name: 'sid', ev: enc(key, Buffer.from('x')).toString('hex'), path: '/', expires_utc: future, is_secure: 1, is_httponly: 1, samesite: 0, priority: 1, source_scheme: 2, source_port: 443, has_expires: 1, top_frame_site_key: '' }
+  const c = toCdp(row, key, false)
+  assert.equal(c.domain, '.a.com'); assert.equal(c.value, 'x'); assert.equal(c.sameSite, 'None'); assert.equal(c.httpOnly, true); assert.ok(c.expires > Date.now() / 1000)
+  const host = toCdp({ ...row, host_key: 'www.a.com', is_secure: 0 }, key, false)
+  assert.equal(host.url, 'http://www.a.com/'); assert.equal(host.domain, undefined); assert.equal(host.sameSite, undefined)
+  assert.equal(toCdp({ ...row, expires_utc: 13000000000000000 }, key, false), null)
+  assert.equal(toCdp({ ...row, has_expires: 0 }, key, false).expires, undefined)
+})
+test('sites', () => {
+  assert.equal(siteOf('.mail.google.com'), 'google.com'); assert.equal(siteOf('www.bbc.co.uk'), 'bbc.co.uk'); assert.equal(siteOf('localhost'), 'localhost')
 })
