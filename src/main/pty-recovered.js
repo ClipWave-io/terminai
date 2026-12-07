@@ -431,13 +431,21 @@ function refreshCwds() {
     }
   );
 }
-// ---------- claude / codex under a tab ----------
-const AGENT_KINDS = /* @__PURE__ */ new Set(["claude", "codex"]);
+// ---------- claude / codex / zcode under a tab ----------
+const AGENT_KINDS = /* @__PURE__ */ new Set(["claude", "codex", "zcode"]);
+// ZCode (zai-org/ZCode) renames its process "zcode-cli", which also hides its arguments from ps.
+const AGENT_PROCESS_KINDS = { "zcode-cli": "zcode" };
+const ZCODE_SESSION_RE = /^sess_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ZCODE_DB = () => node_path.join(process.env.ZCODE_HOME || node_path.join(node_os.homedir(), ".zcode"), "cli", "db", "db.sqlite");
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function splitArgs(s) {
   return s.trim() ? s.trim().split(/\s+/) : [];
 }
 function sessionIdFromArgs(kind, args) {
+  if (kind === "zcode") {
+    const i = args.indexOf("--resume");
+    return i >= 0 && ZCODE_SESSION_RE.test(args[i + 1] ?? "") ? args[i + 1] : "";
+  }
   for (let i = 0; i < args.length - 1; i++) {
     const a = args[i];
     const hit = kind === "codex" ? a === "resume" : a === "-r" || a === "--resume" || a === "--session-id";
@@ -609,8 +617,35 @@ function codexLatestThread(cwd) {
     });
   });
 }
+// ZCode records which process holds which session; a /new or /resume in the TUI moves the row.
+function zcodeSessionForPid(pid, cb) {
+  const db = ZCODE_DB();
+  if (!node_fs.existsSync(db)) return cb("");
+  node_child_process.execFile("/usr/bin/sqlite3", ["-readonly", db, `select session_id from session_runtime_presence where process_id=${Number(pid)} order by rowid desc limit 1`], { timeout: 5e3 }, (err, out) => {
+    const id = String(out || "").trim();
+    cb(!err && ZCODE_SESSION_RE.test(id) ? id : "");
+  });
+}
+function zcodeSessionExists(id) {
+  const db = ZCODE_DB();
+  if (!ZCODE_SESSION_RE.test(id) || !node_fs.existsSync(db)) return false;
+  try {
+    return String(node_child_process.execFileSync("/usr/bin/sqlite3", ["-readonly", db, `select count(*) from session where id=${sqlText(id)}`], { timeout: 5e3 })).trim() !== "0";
+  } catch {
+    return true; // unreadable database: keep the saved id rather than drop the conversation
+  }
+}
 function resolveAgentSession(s) {
   const a = s.agent;
+  if (a.kind === "zcode") {
+    if (a.resolving || Date.now() - a.resolvedAt < (a.sessionId ? 1e4 : 3e3)) return;
+    a.resolving = true;
+    return zcodeSessionForPid(a.pid, (id) => {
+      a.resolving = false;
+      a.resolvedAt = Date.now();
+      if (id) a.sessionId = id;
+    });
+  }
   if (a.kind === "claude") {
     const id = claudeSessionForPid(a.pid) || a.sessionId || claudeSessionOf(s.id);
     if (id) a.sessionId = id;
@@ -636,12 +671,14 @@ function scanAgentsNow() {
     if (err) return;
     const children = /* @__PURE__ */ new Map();
     const argsOf = /* @__PURE__ */ new Map();
+    const parentOf = /* @__PURE__ */ new Map();
     for (const line of stdout.split("\n")) {
       const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);
       if (!m) continue;
       const p = Number(m[1]);
       const parent = Number(m[2]);
       argsOf.set(p, m[3]);
+      parentOf.set(p, parent);
       const arr = children.get(parent);
       if (arr) arr.push(p);
       else children.set(parent, [p]);
@@ -655,8 +692,9 @@ function scanAgentsNow() {
       while (queue.length && !found) {
         const pid = queue.shift();
         const argv = splitArgs(argsOf.get(pid) ?? "");
-        const kind = node_path.basename(argv[0] ?? "");
-        if (AGENT_KINDS.has(kind)) found = { kind, pid, args: argv.slice(1) };
+        const base = node_path.basename(argv[0] ?? "");
+        const kind = AGENT_PROCESS_KINDS[base] ?? base;
+        if (AGENT_KINDS.has(kind)) found = { kind, pid, args: kind === "zcode" ? zcodeLauncher(pid, s.proc.pid, argsOf, parentOf) : argv.slice(1) };
         else {
           const kids = children.get(pid);
           if (kids) queue.push(...kids);
@@ -675,6 +713,15 @@ function scanAgentsNow() {
       resolveAgentSession(s);
     }
   });
+}
+// The command that started this ZCode: its own name when the tab's shell ran it, or the wrapper script
+// between them (e.g. a launcher that sets the model up first), so a resume goes through the same script.
+function zcodeLauncher(pid, shellPid, argsOf, parentOf) {
+  const parent = parentOf.get(pid);
+  if (parent === void 0 || parent === shellPid) return ["zcode"];
+  const argv = splitArgs(argsOf.get(parent) ?? "");
+  if (/^(ba|z|da)?sh$/.test(node_path.basename(argv[0] ?? "")) && argv[1] && !argv[1].startsWith("-")) return argv.slice(1);
+  return ["zcode"];
 }
 function agentOf(id) {
   const a = sessions.get(id)?.agent;
@@ -1016,6 +1063,7 @@ async function resumeCommandFor(d) {
 }
 // The command that brings this conversation back in its tab, with the flags it was launched with.
 async function launchCommandFor(d) {
+  if (d.kind === "zcode") return zcodeLaunchCommand(d);
   const kind = d.kind === "codex" ? "codex" : "claude";
   // Tabs saved before launch flags were recorded get the historical default.
   const args = Array.isArray(d.args) ? keepOptions(kind, d.args) : kind === "claude" ? ["--dangerously-skip-permissions"] : [];
@@ -1036,6 +1084,28 @@ async function launchCommandFor(d) {
   const codexKnows = kind === "codex" && Boolean(codexStateDb() || node_fs.existsSync(node_path.join(codexHome(), "sessions")));
   const tail = kind === "claude" ? id && claudeSessionExists(id) ? ["--resume", id] : d.fresh ? [] : ["--continue"] : id && (!codexKnows || await codexThreadExists(id)) ? ["resume", id] : [];
   return [head, ...rest.map(shellQuote), ...tail].join(" ");
+}
+// ZCode comes back through the command it was started with (its wrapper script, or an alias of it),
+// minus whatever picked a session, plus `--resume <id>`; with no id, the folder's latest (`-c`).
+async function zcodeLaunchCommand(d) {
+  const words = Array.isArray(d.args) && d.args.length ? d.args : ["zcode"];
+  const launch = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (w === "--resume") { i++; continue; }
+    if (w === "-c" || w === "--continue") continue;
+    launch.push(w);
+  }
+  let head = launch[0], rest = launch.slice(1), best = 0;
+  for (const [name, alias] of await shellAliases()) {
+    if (node_path.basename(alias[0]) !== node_path.basename(launch[0])) continue;
+    const a = alias.slice(1);
+    if (a.length < best || a.length > rest.length || a.some((w, i) => w !== launch[i + 1])) continue;
+    if (a.length > best || head === launch[0]) { head = name; best = a.length; rest = launch.slice(1 + a.length); }
+  }
+  const id = typeof d.sessionId === "string" ? d.sessionId : "";
+  const tail = id && zcodeSessionExists(id) ? ["--resume", id] : d.fresh ? [] : ["-c"];
+  return [head === launch[0] ? shellQuote(head) : head, ...rest.map(shellQuote), ...tail].join(" ");
 }
 // A Codex daemon that is restarting refuses clients until its running turns
 // are over ("Server is draining"), which can be many minutes: the resume typed

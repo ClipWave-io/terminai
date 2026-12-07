@@ -1045,7 +1045,8 @@ export function App(): JSX.Element {
             onClose={() => { setFindOpen(false); setFilterOpen(false); setFilter(''); document.querySelector<HTMLTextAreaElement>('.clean-input textarea, .term-host.active textarea')?.focus() }} />}
           {(() => {
             const t = tabs.find(x => x.id === activeId)
-            if (!terminalVisible || !t || !t.agent || t.exited) return null
+            // Clean view reads Claude Code and Codex transcripts; a ZCode tab stays a terminal.
+            if (!terminalVisible || !t || !t.agent || t.agent === 'zcode' || t.exited) return null
             // A question or a permission is answered in the terminal: it shows by itself until that is done.
             if (!cleanOn || t.status === 'question') return <button className="clean-switch clean-toggle" title="Only the messages and the answers, in every conversation" onClick={() => void patchPrefs({ cleanView: true })}>Clean view <span className="kbd">⇧⌘E</span></button>
             return <CleanView key={`clean-${t.id}`} tabId={t.id} status={t.status} onTerminal={() => void patchPrefs({ cleanView: false })} />
@@ -1056,7 +1057,7 @@ export function App(): JSX.Element {
             <button className="btn primary" onClick={() => void window.term.pty.pause(activeId, false)}>Resume</button></div>}
           {terminalVisible && activeId && pausedAt[activeId] && guard && <GuardBanner key={`guard-${activeId}`} id={activeId} at={pausedAt[activeId]} others={guard.paused.length - 1} running={guard.running} onState={setGuard} />}
           {terminalVisible && <div className="pane-corner">
-            {(() => { const t = tabs.find(x => x.id === activeId); return t && t.agent && !t.exited ? <PrivacyPill key={`privacy-${activeId}`} tabKey={t.browserKey || t.id} /> : null })()}
+            {(() => { const t = tabs.find(x => x.id === activeId); return t && t.agent && t.agent !== 'zcode' && !t.exited ? <PrivacyPill key={`privacy-${activeId}`} tabKey={t.browserKey || t.id} /> : null })()}
             {tabs.some(t => t.id === activeId && t.agent === 'claude' && t.agentAlive && !t.exited) && <AccountMenu key={activeId} ptyId={activeId!} />}
             {prefs.chatButton && <ChatButton open={showChat} unread={chatUnread} onToggle={() => setShowChat(v => !v)} />}
           </div>}
