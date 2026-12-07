@@ -35,11 +35,28 @@ export type ChromiumStatus = { state: 'missing' | 'downloading' | 'installed' | 
   reveal?: boolean }
 export type PaneRect = { x: number; y: number; width: number; height: number; visible: boolean }
 
-export function createChromium(window: () => BrowserWindow | null) {
+export type BrowserPrefs = { profile: string; idleClose: number; useIt: boolean }
+export function createChromium(window: () => BrowserWindow | null, prefs: () => BrowserPrefs = () => ({ profile: '', idleClose: 0, useIt: true })) {
   const root = join(app.getPath('userData'), 'TerminAI Browser')
   const appPath = join(root, 'TerminAI Browser.app'), binary = join(appPath, 'Contents/MacOS/Chromium')
   const profile = join(root, 'Profile'), marker = join(root, 'installed.json')
   let status: ChromiumStatus = { state: 'missing', version: BROWSER.version }
+  // TerminAI Browser keeps one profile per Chrome profile it mirrors ("Chrome Profile 3"), plus Default with every
+  // Chrome profile mixed; it starts in the one picked in Settings.
+  const profileDir = (key = prefs().profile) => key ? `Chrome ${key}` : 'Default'
+  const profileArgs = () => [`--profile-directory=${profileDir()}`]
+  /** The profile shows the Chrome profile's name in the browser's own profile menu (only while the browser is closed). */
+  async function nameProfile() {
+    const key = prefs().profile; if (!key) return
+    try {
+      const chrome = (await chromeProfiles()).find(p => p.dir.endsWith(`/${key}`)); if (!chrome) return
+      const file = join(profile, 'Local State'); if (!existsSync(file)) return
+      const st = JSON.parse(await readFile(file, 'utf8'))
+      st.profile ??= {}; st.profile.info_cache ??= {}
+      st.profile.info_cache[profileDir()] = { ...(st.profile.info_cache[profileDir()] ?? {}), name: chrome.name, is_using_default_name: false }
+      await writeFile(`${file}.terminai-tmp`, JSON.stringify(st)); await rename(`${file}.terminai-tmp`, file)
+    } catch {}
+  }
   let installing: Promise<void> | null = null
   const publish = (next: Partial<ChromiumStatus>) => {
     status = { ...status, ...next }
@@ -177,7 +194,8 @@ export function createChromium(window: () => BrowserWindow | null) {
       const glue = existsSync(glueLib)
       launching = true
       if (glue) { await rm(`${glueFile}.ack`, { force: true }); follow(); wantPane = true; publish({ inPane: true }); lastGlue = ''; writeGlue() }
-      const child = spawn(binary, [`--user-data-dir=${profile}`, `--remote-debugging-port=${BROWSER.port}`, '--remote-debugging-address=127.0.0.1',
+      await nameProfile()
+      const child = spawn(binary, [`--user-data-dir=${profile}`, ...profileArgs(), `--remote-debugging-port=${BROWSER.port}`, '--remote-debugging-address=127.0.0.1',
         '--no-first-run', '--no-default-browser-check', ...(url ? [url] : [])], { detached: true, stdio: 'ignore',
         env: existsSync(glueLib) ? { ...process.env, DYLD_INSERT_LIBRARIES: glueLib, TERMINAI_GLUE_FILE: glueFile } : process.env })
       child.unref()
@@ -195,11 +213,14 @@ export function createChromium(window: () => BrowserWindow | null) {
   }
 
   /** At TerminAI's start, for someone who uses TerminAI Browser: it starts hidden, so opening the pane later is instant. */
-  async function prewarm(): Promise<void> {
+  async function prewarm(force = false): Promise<void> {
     if (!installed() || !existsSync(glueLib) || await alive()) return
+    // Someone who has agents use their own Google Chrome does not need TerminAI Browser running.
+    if (!force && !prefs().useIt) return
+    await nameProfile()
     background = true; wantPane = false; lastGlue = ''; writeGlue()
     await rm(`${glueFile}.ack`, { force: true }); await nativeHosts().catch(() => {}); await preinstall().catch(() => {})
-    spawn(binary, [`--user-data-dir=${profile}`, `--remote-debugging-port=${BROWSER.port}`, '--remote-debugging-address=127.0.0.1', '--no-first-run', '--no-default-browser-check'],
+    spawn(binary, [`--user-data-dir=${profile}`, ...profileArgs(), `--remote-debugging-port=${BROWSER.port}`, '--remote-debugging-address=127.0.0.1', '--no-first-run', '--no-default-browser-check'],
       { detached: true, stdio: 'ignore', env: { ...process.env, DYLD_INSERT_LIBRARIES: glueLib, TERMINAI_GLUE_FILE: glueFile } }).unref()
     if (await waitAlive(20_000)) { follow(); publish({ state: 'running', endpoint, inPane: false }); void autoSync() }
   }
@@ -252,25 +273,56 @@ export function createChromium(window: () => BrowserWindow | null) {
   }
 
   /** Import from Chrome: Chrome's logins and passwords (every profile, or the one picked) go into the running browser, which stays open. */
-  const syncFile = join(root, 'chrome-sync.json')
+  // One sync state per profile; Default keeps the first one's name.
+  const syncFile = () => join(root, prefs().profile ? `chrome-sync-${prefs().profile.replace(/[^\w.-]/g, '_')}.json` : 'chrome-sync.json')
+  /** The Chrome profile the current TerminAI Browser profile mirrors (undefined: all of them). */
+  const syncSource = async () => { const key = prefs().profile; return key ? (await chromeProfiles()).find(p => p.dir.endsWith(`/${key}`))?.dir : undefined }
   let syncing: Promise<ImportResult> | null = null
-  async function importChrome(from?: string): Promise<ImportResult> {
+  async function importChrome(_from?: string): Promise<ImportResult> {
     // First whether Chrome's data can be read at all (Full Disk Access), before any download of the browser.
     await checkChromeAccess()
     await install()
-    if (!await alive()) { if (existsSync(glueLib)) await prewarm(); else await open(undefined, true) }
+    if (!await alive()) { if (existsSync(glueLib)) await prewarm(true); else await open(undefined, true) }
     if (!await alive()) throw Error('TerminAI Browser did not start')
     await syncing?.catch(() => {})
-    syncing = syncFromChrome(BROWSER.port, syncFile, { source: from, force: true })
+    syncing = syncFromChrome(BROWSER.port, syncFile(), { source: await syncSource(), force: true })
     try { return await syncing } finally { syncing = null }
   }
   /** After the first import: new logins and passwords from Chrome follow by themselves while the browser runs. */
   async function autoSync() {
-    if (syncing || !installed() || !await syncDue(syncFile).catch(() => false) || !await alive()) return
-    syncing = syncFromChrome(BROWSER.port, syncFile)
+    if (syncing || !installed() || !await alive()) return
+    // A profile not filled yet gets everything at once; later only what changed in Chrome.
+    const first = !existsSync(syncFile()) && !!prefs().profile
+    if (!first && !await syncDue(syncFile()).catch(() => false)) return
+    syncing = syncFromChrome(BROWSER.port, syncFile(), { source: await syncSource(), force: first })
     try { await syncing } catch {} finally { syncing = null }
   }
   setInterval(() => void autoSync(), 5 * 60_000).unref?.()
 
-  return { open, install, current, registerMcp, setPane, setInPane, importChrome, chromeProfiles, prewarm, status: () => status }
+  async function quit() {
+    execFile('/usr/bin/pkill', ['-TERM', '-f', binary])
+    for (let i = 0; i < 40 && await alive(); i++) await new Promise(r => setTimeout(r, 250))
+    await new Promise(r => setTimeout(r, 600))
+    publish({ state: installed() ? 'installed' : 'missing', inPane: false })
+  }
+  /** Settings › Browser profile changed: the browser restarts in that profile, signed in like that Chrome profile. */
+  async function profileChanged() {
+    if (!await alive()) return
+    const shown = wantPane
+    await syncing?.catch(() => {})
+    await quit()
+    if (shown) await open(undefined, false); else if (existsSync(glueLib)) await prewarm(true); else await open(undefined, true)
+  }
+
+  // Closes by itself when unused (Settings): its pane hidden and no page opened, loaded or retitled for that long.
+  let lastUse = Date.now(), lastPages = ''
+  setInterval(() => void (async () => {
+    const mins = prefs().idleClose
+    if (!mins || launching || syncing || !await alive()) { lastUse = Date.now(); return }
+    const pages = await fetch(`${endpoint}/json/list`).then(r => r.json() as Promise<{ type: string; url: string; title: string }[]>).then(l => l.filter(t => t.type === 'page').map(t => `${t.url} ${t.title}`).join('\n')).catch(() => lastPages)
+    if (pages !== lastPages || (wantPane && pane?.visible)) { lastPages = pages; lastUse = Date.now(); return }
+    if (Date.now() - lastUse > mins * 60_000) await quit()
+  })(), 60_000).unref?.()
+
+  return { open, install, current, registerMcp, setPane, setInPane, importChrome, chromeProfiles, prewarm, profileChanged, quit, status: () => status }
 }

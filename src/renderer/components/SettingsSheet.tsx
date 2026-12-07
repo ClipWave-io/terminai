@@ -1,4 +1,4 @@
-import { ChromeImport } from './ChromeImport'
+import { ChromeImport, BrowserProfilePicker } from './ChromeImport'
 import { FeedbackButton } from './FeedbackButton'
 import { useEffect, useState } from 'react'
 import type React from 'react'
@@ -170,8 +170,12 @@ export function SettingsSheet({ prefs, onChange, onClose, onCustomize, tabs, onC
       <AppVersion />
       <div className="st-card">
         <Row label="Trust folders automatically" hint="Claude Code asks “Do you trust this folder?” the first time it runs somewhere new. On: TerminAI answers Yes for every folder a tab opens in. Turn it off if you open code you do not know."><Toggle on={prefs.autoTrust} set={v => onChange({ autoTrust: v })} /></Row>
-        <Row label="Claude in Chrome runs in" hint="Where your agents use the Claude extension: TerminAI Browser, inside TerminAI with its own logins, or your own Google Chrome with its profiles and passwords. Agents are told at once."><select value={prefs.claudeInChromeBrowser} onChange={e => onChange({ claudeInChromeBrowser: e.target.value as 'terminai' | 'chrome' })}><option value="terminai">TerminAI Browser</option><option value="chrome">Google Chrome</option></select></Row>
-        <Row label="Logins from Chrome" hint="Brings your Chrome logins and saved passwords, from every Chrome profile, into TerminAI Browser, so sites open signed in there too. After the first import, new logins and passwords from Chrome follow by themselves."><ChromeImport /></Row>
+        <Row label="Browser for agents" hint="TerminAI Browser runs inside TerminAI, signed in like your Chrome. Your Google Chrome is your real browser, with its own profiles and extensions; then TerminAI Browser does not start by itself. Agents are told at once."><select value={prefs.claudeInChromeBrowser} onChange={e => onChange({ claudeInChromeBrowser: e.target.value as 'terminai' | 'chrome' })}><option value="terminai">TerminAI Browser</option><option value="chrome">My Google Chrome</option></select></Row>
+        {prefs.claudeInChromeBrowser !== 'chrome' && <>
+          <Row label="TerminAI Browser profile" hint="The same profiles as in your Chrome: TerminAI Browser opens signed in like the one you pick, with its passwords, and switches at once."><BrowserProfilePicker value={prefs.browserProfile} onChange={v => onChange({ browserProfile: v })} /></Row>
+          <Row label="Logins from Chrome" hint="Brings that Chrome profile's logins and saved passwords into TerminAI Browser now. After that, new logins and passwords from Chrome follow by themselves."><ChromeImport /></Row>
+          <Row label="Close TerminAI Browser when unused" hint="Frees its memory when its pane is hidden and no page changed for this long. It opens again when you or an agent need it."><select value={String(prefs.browserIdleClose)} onChange={e => onChange({ browserIdleClose: Number(e.target.value) })}><option value="5">After 5 minutes</option><option value="15">After 15 minutes</option><option value="30">After 30 minutes</option><option value="60">After 1 hour</option><option value="0">Never</option></select></Row>
+        </>}
         <Row label="Claude in Chrome by default" hint="Every new conversation can use your Chrome (the Claude extension) without typing --chrome. Needs the extension installed."><Toggle on={prefs.chromeByDefault} set={v => onChange({ chromeByDefault: v })} /></Row>
         <Row label="New tabs start" hint="Opens a new conversation right away, with permissions skipped.">
           <select value={prefs.newTabAgent} onChange={e => onChange({ newTabAgent: e.target.value as 'claude' })}>

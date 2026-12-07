@@ -476,6 +476,10 @@ export interface Prefs {
   chromeByDefault: boolean
   /** Which browser Claude in Chrome is used in: TerminAI Browser (inside TerminAI) or the person's own Google Chrome. Told to the agents in their guide. */
   claudeInChromeBrowser: 'terminai' | 'chrome'
+  /** TerminAI Browser's profile: a Chrome profile's folder name ("Profile 3") it mirrors, or '' for every Chrome profile mixed */
+  browserProfile: string
+  /** Minutes without use after which TerminAI Browser closes (0: never) */
+  browserIdleClose: number
   /** who edits the to-do list on this Mac; '' until chosen in the To-do sheet */
   tasksUser: TasksUser | ''
   /** A member's key on the server (`u:<id>`), set when they sign in: their shared page goes through the server, not git; '' on the partners' Macs */
@@ -554,6 +558,8 @@ export const DEFAULT_PREFS: Prefs = {
   workspaceId: '',
   chromeByDefault: true,
   claudeInChromeBrowser: 'terminai',
+  browserProfile: '',
+  browserIdleClose: 15,
   tasksUser: 'ilai',
   tasksKey: '',
   todoHiddenColumns: [],

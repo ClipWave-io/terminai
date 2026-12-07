@@ -495,7 +495,7 @@ app.whenReady().then(() => {
   writeFileSync(aliveMarker(), String(process.pid))
   registerAudioProtocol()
   registerMediaProtocol()
-  chromium = createChromium(() => win)
+  chromium = createChromium(() => win, () => { const s = store.load(); return { profile: s.browserProfile, idleClose: s.browserIdleClose, useIt: s.claudeInChromeBrowser !== 'chrome' } })
   if (app.isPackaged) keepLocalFlow()
   if (!process.env.TERMINAI_TEST_BUILD) void chromium.registerMcp()
   // TerminAI Browser starts hidden a little after launch (only once it is installed), so its pane opens instantly.
@@ -1296,6 +1296,7 @@ function registerIpc(): void {
     // Private tasks are per user: the sheet reloads them once the new name is saved.
     if (patch.tasksUser) { todosChanged(); void todos.sync(); writeGuides() }
     else if (patch.claudeInChromeBrowser) writeGuides()
+    if (patch.browserProfile !== undefined && chromium) void chromium.profileChanged().catch(() => {})
     if (patch.chromeByDefault === true && !process.env.TERMINAI_TEST_BUILD) { const file = join(homedir(), '.claude.json'); try { const d = JSON.parse(readFileSync(file, 'utf8')); if (d.claudeInChromeDefaultEnabled !== true) { d.claudeInChromeDefaultEnabled = true; writeFileSync(`${file}.terminai-tmp`, JSON.stringify(d, null, 2), { mode: 0o600 }); renameSync(`${file}.terminai-tmp`, file) } } catch {} }
     if (win && patch.theme) {
       const theme = getTheme(next.theme)

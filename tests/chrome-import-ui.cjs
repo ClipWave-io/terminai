@@ -1,4 +1,5 @@
-// Settings › General › Logins from Chrome: the picker starts on "All Chrome profiles" and the hint says new logins follow.
+// Settings › General: Browser for agents, TerminAI Browser profile (Chrome's profiles by name), Logins from Chrome, and
+// Close when unused (15 minutes); with "My Google Chrome" picked the TerminAI Browser rows go away.
 // After `npx electron-vite build`: TERMINAI_TEST_BUILD=1 npx electron tests/chrome-import-ui.cjs [screenshot.png]
 const { app } = require('electron'), fs = require('fs'), os = require('os'), path = require('path'), assert = require('assert/strict'), { execFile } = require('child_process')
 const REPO = path.join(__dirname, '..')
@@ -13,11 +14,12 @@ app.on('browser-window-created', (_e, win) => win.webContents.once('did-finish-l
     await waitFor('control', () => fs.existsSync(path.join(dir, 'control.json')), 10000)
     await cli('ui', 'settings', '--section', 'general')
     await waitFor('import row', () => js(`!!document.querySelector('.chrome-import')`), 10000)
-    await waitFor('profiles', () => js(`!!document.querySelector('.chrome-import select') || document.querySelector('.chrome-import button') !== null`), 5000)
+    await waitFor('profiles', () => js(`document.querySelector('select[aria-label="TerminAI Browser profile"]')?.options.length > 1`), 5000)
     await delay(800)
-    const row = await js(`(() => { const el = document.querySelector('.chrome-import'); el.scrollIntoView({ block: 'center' }); const r = el.closest('.row, [class*=row]') || el.parentElement; return { text: r.innerText, select: document.querySelector('.chrome-import select')?.selectedOptions[0]?.text ?? null } })()`)
-    assert.match(row.text, /follow by themselves/)
-    if (row.select !== null) assert.equal(row.select, 'All Chrome profiles')
+    const row = await js(`(() => { const sel = document.querySelector('select[aria-label="TerminAI Browser profile"]'); sel.scrollIntoView({ block: 'center' }); return { text: document.body.innerText, select: sel.selectedOptions[0]?.text, options: [...sel.options].map(o => o.text) } })()`)
+    assert.match(row.text, /Browser for agents/); assert.match(row.text, /Close TerminAI Browser when unused/); assert.match(row.text, /After 15 minutes/)
+    assert.equal(row.select, 'All Chrome profiles, mixed')
+    console.log('profiles', row.options.length)
     await delay(400)
     if (process.argv[2]) fs.writeFileSync(process.argv[2], (await win.webContents.capturePage()).toPNG())
     console.log('ok', JSON.stringify(row.select))
