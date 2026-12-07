@@ -9,7 +9,7 @@ interface Props {
 
 /** Closing a tab with an agent still running in it. Enter closes, Escape keeps it. */
 export function CloseSheet({ name, kind, onConfirm, onCancel }: Props): JSX.Element {
-  const who = kind === 'codex' ? 'Codex' : 'Claude Code'
+  const who = kind === 'codex' ? 'Codex' : kind === 'zcode' ? 'ZCode' : 'Claude Code'
   return (
     <div
       className="sheet-backdrop"

@@ -28,6 +28,7 @@ import { keepLocalFlow, localFlowStatus, setupLocalFlow } from './localflow'
 import { backgroundAgents } from './bgagents'
 import * as voiceChat from './voicechat'
 import { memoryReport, watchMemory } from './memory'
+import { watchRenderer } from './renderer-watch'
 import { watchFullscreenOff } from './fullscreen-hint'
 import { watchHousekeeping } from './housekeeping'
 import { guardState, guardDetails, resumeGuard, restartGuard, watchGuard, pauseGuard, unpauseGuard } from './macguard'
@@ -228,6 +229,7 @@ function createWindow(): void {
   win.webContents.on('will-navigate', event => event.preventDefault())
   win.webContents.on('will-redirect', event => event.preventDefault())
   browser = createBrowserPane(win)
+  watchRenderer(win)
 
   win.webContents.on('will-prevent-unload', event => {
     const choice = dialog.showMessageBoxSync(win!, { type: 'warning', buttons: ['Keep editing', 'Discard changes'], defaultId: 0, cancelId: 0, message: 'You have unsaved file changes.' })
@@ -499,7 +501,7 @@ app.whenReady().then(() => {
   if (app.isPackaged) keepLocalFlow()
   if (!process.env.TERMINAI_TEST_BUILD) void chromium.registerMcp()
   // TerminAI Browser starts hidden a little after launch (only once it is installed), so its pane opens instantly.
-  if (!process.env.TERMINAI_TEST_BUILD) setTimeout(() => void chromium?.prewarm().catch(() => {}), 8000)
+  if (!process.env.TERMINAI_TEST_BUILD && store.load().browserAtLaunch) setTimeout(() => void chromium?.prewarm().catch(() => {}), 8000)
   registerIpc()
   createWindow()
   // Local command channel for the terminal tabs, used by resources/terminai.cjs.

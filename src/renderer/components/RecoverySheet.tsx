@@ -31,7 +31,7 @@ export function RecoverySheet({ tabs, onResume, onDiscard }: Props): JSX.Element
                   <div className="recovery-cwd">{t.cwd}</div>
                 </div>
                 <span className={`recovery-badge ${kind || 'shell'}`}>
-                  {kind === 'codex' ? 'Codex' : kind === 'claude' ? 'Claude Code' : 'shell'}
+                  {kind === 'codex' ? 'Codex' : kind === 'claude' ? 'Claude Code' : kind === 'zcode' ? 'ZCode' : 'shell'}
                 </span>
               </div>
             )
