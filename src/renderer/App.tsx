@@ -679,7 +679,10 @@ export function App(): JSX.Element {
             // A tab that switched between Claude and Codex must not carry the other one's session id.
             const agent = s.agent.kind || t.agent
             const agentSession = s.agent.sessionId || (agent === t.agent ? t.agentSession : '')
-            const changed = !!s.agent.kind ||
+            // Only a real change makes a new tab object: replacing every agent tab on each 800 ms poll re-rendered the
+            // whole window non-stop (with a dozen agent tabs open, a steady load on the renderer).
+            const changed = (!!s.agent.kind && (agent !== t.agent || agentSession !== t.agentSession || s.agent.alive !== t.agentAlive ||
+                JSON.stringify(s.agent.args) !== JSON.stringify(t.agentArgs))) ||
               s.process !== t.process ||
               s.cwd !== t.cwd ||
               s.status !== t.status ||
