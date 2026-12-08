@@ -61,6 +61,13 @@ DEFAULTS = {
     "gate_count_memlevel": 45, "gate_count_compressor_gb": 5.0, "gate_hard_max_sessions": 24,
     # Solo per le prove: si mettono in pausa soltanto le schede il cui nome inizia così.
     "pausable_prefix": "",
+    # 08/12 (Ilai): pause by importance, not by size. Side questions go first, the business conversations last.
+    # A chat matching "important" (its name or title) is business; "daily" is a recurring business routine (kept longest);
+    # "side" marks one-off questions and personal experiments. Then: named chats over unnamed ones, Clipwave folders
+    # over the rest, a chat at work over an idle one. Same importance: the heaviest goes first.
+    "important": r"clipwave|manymotions|kazoomix|abracadabrax|resumenext|coldwave|muse|b2b|customer|outreach|creator|blog|revenue|sales|investor|pilot|pitch|\byc\b|growth|apps?\b|ads?\b|stripe|payment|email|ucl|agenc|nda|terminai",
+    "daily": r"daily",
+    "side": r"\?|fact.?check|experiment|theory|idea|frequenz|2050|games|3dprint|desk|unslouched|llm|savings|brain gym|budget|health|housing",
     "require_agent": True,
     "dry_run": False,
     "label": "",
@@ -266,6 +273,7 @@ def session_trees(rows, c):
             continue
         pids = tree(t["pid"], rows)
         res.append({"id": t["id"], "name": t.get("name") or t.get("title", "")[:40], "active": t.get("active"),
+                    "named": bool(t.get("name")), "title": t.get("title") or "", "cwd": t.get("cwd") or "", "status": t.get("status") or "",
                     "pids": pids, "rss_gb": sum(rows[p][1] for p in pids) / 2 ** 20})
     return res
 
@@ -297,6 +305,25 @@ def take_request(path):
 
 def pick_resume(paused, ids):
     return list(paused) if not ids or "*" in ids else [s for s in paused if s["id"] in ids]
+
+
+def importance(s, c):
+    """How much the chat matters: the lowest is paused first, the highest resumed first (see "important" in the config)."""
+    text = s.get("name", "") + " " + s.get("title", "")
+    score = 0
+    if re.search(c["daily"], text, re.I):
+        score += 6
+    if re.search(c["important"], text, re.I):
+        score += 4
+    if re.search(c["side"], text, re.I):
+        score -= 3
+    if s.get("named"):
+        score += 2
+    if "/Clipwave" in s.get("cwd", ""):
+        score += 2
+    if s.get("status") == "working":
+        score += 1
+    return score
 
 
 def pausable(sessions, paused, held, now, c):
@@ -396,7 +423,7 @@ class Guard:
         if not cands:
             self.say("nopause", "Mac critico", "Nessuna sessione da mettere in pausa. Più pesanti: " + top_text(rows), c, "Sosumi")
             return
-        s = max(cands, key=lambda x: x["rss_gb"])
+        s = min(cands, key=lambda x: (importance(x, c), -x["rss_gb"]))
         procs = [[p, rows[p][3]] for p in s["pids"]]
         if not c["dry_run"]:
             for p, _ in procs:
@@ -404,7 +431,7 @@ class Guard:
                     os.kill(p, signal.SIGSTOP)
                 except OSError:
                     pass
-        self.paused.append({"id": s["id"], "name": s["name"], "procs": procs, "at": time.strftime("%H:%M:%S")})
+        self.paused.append({"id": s["id"], "name": s["name"], "procs": procs, "at": time.strftime("%H:%M:%S"), "rank": importance(s, c)})
         self.last_pause = time.time()
         self.event("PAUSA %s (%d processi, %.1f GB)" % (s["name"], len(procs), s["rss_gb"]), c)
         self.say("pause-" + s["id"], "Sessione in pausa: " + s["name"],
@@ -454,7 +481,9 @@ class Guard:
 
     def resume_one(self, c, s=None):
         if s is None:
-            s = self.paused.pop()
+            # The most important comes back first; same importance: the one paused last.
+            s = max(reversed(self.paused), key=lambda p: p.get("rank", 0))
+            self.paused.remove(s)
         else:
             self.paused.remove(s)
         if not c["dry_run"]:
@@ -635,6 +664,13 @@ def selftest():
     hold = ([s["id"] for s in pausable(S, [], {"C": now - 60}, now, c)], [s["id"] for s in pausable(S, [{"id": "A"}], {"C": now - 700}, now, c)])
     ok &= hold == (["A"], ["C"])
     print("%s pausa: mai la scheda aperta né una ripresa a mano entro resume_hold_s %s" % ("PASS" if hold == (["A"], ["C"]) else "FAIL", hold))
+    # 08/12: by importance. The big business daily stays; the small side question goes first.
+    chats = [{"name": "B2B emails Outreach Check Daily", "named": True, "title": "", "cwd": "/u/Clipwave/x", "status": "waiting", "rss_gb": 2.0},
+             {"name": "Paid Blogs", "named": True, "title": "", "cwd": "/u/Clipwave/x", "status": "waiting", "rss_gb": 1.5},
+             {"name": "✳ Tweet fact check", "named": False, "title": "✳ Tweet fact check", "cwd": "/u", "status": "waiting", "rss_gb": 0.3}]
+    order = [x["name"] for x in sorted(chats, key=lambda x: (importance(x, c), -x["rss_gb"]))]
+    ok &= order[0] == "✳ Tweet fact check" and order[-1].endswith("Check Daily")
+    print("%s pausa per importanza: prima le domande laterali, per ultime le daily %s" % ("PASS" if order[0] == "✳ Tweet fact check" and order[-1].endswith("Check Daily") else "FAIL", order))
     return ok
 
 
