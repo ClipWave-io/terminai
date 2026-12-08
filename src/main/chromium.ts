@@ -45,6 +45,18 @@ export function createChromium(window: () => BrowserWindow | null, prefs: () => 
   // Chrome profile mixed; it starts in the one picked in Settings.
   const profileDir = (key = prefs().profile) => key ? `Chrome ${key}` : 'Default'
   const profileArgs = () => [`--profile-directory=${profileDir()}`]
+  /**
+   * Fit to pane: a small built-in extension zooms pages out while the window is narrow (the pane can be a few hundred
+   * points wide, and sites like Gmail need far more), so a whole page fits instead of being cut off on the right.
+   */
+  const fitDir = join(root, 'fit')
+  async function fitArgs(): Promise<string[]> {
+    try {
+      await mkdir(fitDir, { recursive: true })
+      await writeFile(join(fitDir, 'manifest.json'), FIT_MANIFEST); await writeFile(join(fitDir, 'fit.js'), FIT_JS)
+      return [`--load-extension=${fitDir}`, '--disable-features=DisableLoadExtensionCommandLineSwitch']
+    } catch { return [] }
+  }
   /** The profile shows the Chrome profile's name in the browser's own profile menu (only while the browser is closed). */
   async function nameProfile() {
     const key = prefs().profile; if (!key) return
@@ -195,7 +207,7 @@ export function createChromium(window: () => BrowserWindow | null, prefs: () => 
       launching = true
       if (glue) { await rm(`${glueFile}.ack`, { force: true }); follow(); wantPane = true; publish({ inPane: true }); lastGlue = ''; writeGlue() }
       await nameProfile()
-      const child = spawn(binary, [`--user-data-dir=${profile}`, ...profileArgs(), `--remote-debugging-port=${BROWSER.port}`, '--remote-debugging-address=127.0.0.1',
+      const child = spawn(binary, [`--user-data-dir=${profile}`, ...profileArgs(), ...await fitArgs(), `--remote-debugging-port=${BROWSER.port}`, '--remote-debugging-address=127.0.0.1',
         '--no-first-run', '--no-default-browser-check', ...(url ? [url] : [])], { detached: true, stdio: 'ignore',
         env: existsSync(glueLib) ? { ...process.env, DYLD_INSERT_LIBRARIES: glueLib, TERMINAI_GLUE_FILE: glueFile } : process.env })
       child.unref()
@@ -220,7 +232,7 @@ export function createChromium(window: () => BrowserWindow | null, prefs: () => 
     await nameProfile()
     background = true; wantPane = false; lastGlue = ''; writeGlue()
     await rm(`${glueFile}.ack`, { force: true }); await nativeHosts().catch(() => {}); await preinstall().catch(() => {})
-    spawn(binary, [`--user-data-dir=${profile}`, ...profileArgs(), `--remote-debugging-port=${BROWSER.port}`, '--remote-debugging-address=127.0.0.1', '--no-first-run', '--no-default-browser-check'],
+    spawn(binary, [`--user-data-dir=${profile}`, ...profileArgs(), ...await fitArgs(), `--remote-debugging-port=${BROWSER.port}`, '--remote-debugging-address=127.0.0.1', '--no-first-run', '--no-default-browser-check'],
       { detached: true, stdio: 'ignore', env: { ...process.env, DYLD_INSERT_LIBRARIES: glueLib, TERMINAI_GLUE_FILE: glueFile } }).unref()
     if (await waitAlive(20_000)) { follow(); publish({ state: 'running', endpoint, inPane: false }); void autoSync() }
   }
@@ -326,3 +338,34 @@ export function createChromium(window: () => BrowserWindow | null, prefs: () => 
 
   return { open, install, current, registerMcp, setPane, setInPane, importChrome, chromeProfiles, prewarm, profileChanged, quit, status: () => status }
 }
+
+const FIT_MANIFEST = '{"manifest_version":3,"name":"TerminAI fit to pane","version":"1.0","description":"Zooms pages out while TerminAI Browser sits in a narrow pane, so whole pages fit.","background":{"service_worker":"fit.js"}}'
+const FIT_JS = `// Pages are laid out for at least FULL px: a narrower window zooms each tab out (not below MIN), per tab only,
+// so the person's own per-site zoom is left alone; back to their zoom once the window is wide again.
+const FULL = 800, MIN = 0.5
+const fit = w => w >= FULL ? 1 : Math.max(MIN, Math.floor(w / FULL * 20) / 20)
+const managed = new Set()
+async function apply(tabId, windowId) {
+  try {
+    const win = await chrome.windows.get(windowId); if (win.type !== 'normal') return
+    const want = fit(win.width)
+    if (want < 1) {
+      await chrome.tabs.setZoomSettings(tabId, { mode: 'automatic', scope: 'per-tab' })
+      if (Math.abs((await chrome.tabs.getZoom(tabId)) - want) > 0.001) await chrome.tabs.setZoom(tabId, want)
+      managed.add(tabId)
+    } else if (managed.has(tabId)) {
+      managed.delete(tabId)
+      await chrome.tabs.setZoom(tabId, 0)
+      await chrome.tabs.setZoomSettings(tabId, { mode: 'automatic', scope: 'per-origin' })
+    }
+  } catch {}
+}
+async function applyWindow(windowId) { for (const t of await chrome.tabs.query({ windowId })) await apply(t.id, windowId) }
+let timer
+chrome.windows.onBoundsChanged.addListener(w => { clearTimeout(timer); timer = setTimeout(() => applyWindow(w.id), 120) })
+chrome.tabs.onUpdated.addListener((id, change, tab) => { if (change.status === 'loading') apply(id, tab.windowId) })
+chrome.tabs.onCreated.addListener(tab => apply(tab.id, tab.windowId))
+chrome.tabs.onAttached.addListener((id, info) => apply(id, info.newWindowId))
+chrome.tabs.onActivated.addListener(info => apply(info.tabId, info.windowId))
+chrome.windows.getAll({ windowTypes: ['normal'] }).then(ws => ws.forEach(w => applyWindow(w.id)))
+`
