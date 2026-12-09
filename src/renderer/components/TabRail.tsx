@@ -190,11 +190,12 @@ export function TabRail({
       onDragOver={(e) => {
         // Only a row of this rail lands here: not a folder header, not a file from Finder.
         if (e.dataTransfer.types.includes(GROUP_MIME) || dragKey.current === null) return
-        // Grouped, a session only moves inside its own bucket.
-        if (grouped && dragKey.current !== groupOf(tab)) return
         e.preventDefault()
         e.dataTransfer.dropEffect = 'move'
-        setDragOver(i)
+        // Grouped, a session dropped on another folder's row takes its whole folder there (the rows follow their
+        // folder, so moving the row alone would snap straight back).
+        if (grouped && dragKey.current !== groupOf(tab)) { setDragOver(null); setOverGroup(groupOf(tab)); return }
+        setOverGroup(null); setDragOver(i)
       }}
       onDragEnd={clearDrag}
       onDrop={(e) => {
@@ -205,7 +206,8 @@ export function TabRail({
         // not row 0.
         const carried = e.dataTransfer.getData('text/plain')
         const from = /^\d+$/.test(carried) ? Number(carried) : dragFrom
-        if (from !== null && from !== i) onReorder(from, i)
+        if (grouped && dragKey.current !== null && dragKey.current !== groupOf(tab)) onReorderGroups(dragKey.current, groupOf(tab))
+        else if (from !== null && from !== i) onReorder(from, i)
         clearDrag()
       }}
       style={tab.color && TAB_COLORS[tab.color] ? ({ '--tab-color': TAB_COLORS[tab.color] } as React.CSSProperties) : undefined}
@@ -295,9 +297,9 @@ export function TabRail({
       <div className="rail-scroll">
         {grouped
           ? groups.map((g) => (
-              <div key={g.key} className={['rail-group', dragGroup === g.key ? 'dragging' : '', overGroup === g.key && dragGroup !== null && dragGroup !== g.key ? 'dropping' : ''].filter(Boolean).join(' ')}>
+              <div key={g.key} className={['rail-group', dragGroup === g.key ? 'dragging' : '', overGroup === g.key && (dragGroup ?? dragKey.current) !== null && (dragGroup ?? dragKey.current) !== g.key ? 'dropping' : ''].filter(Boolean).join(' ')}>
                 {/* Only another folder lands on a header, never a single session. */}
-                <div className="rail-group-head" title={recent ? g.key : `${g.key}\nDrag to move this folder`} draggable={!recent} onDragStart={e=>{e.stopPropagation();e.dataTransfer.effectAllowed='move';e.dataTransfer.setData(GROUP_MIME,g.key);setDragGroup(g.key)}} onDragOver={e=>{if(!e.dataTransfer.types.includes(GROUP_MIME))return;e.preventDefault();e.dataTransfer.dropEffect='move';setOverGroup(g.key)}} onDrop={e=>{if(!e.dataTransfer.types.includes(GROUP_MIME))return;e.preventDefault();e.stopPropagation();const from=e.dataTransfer.getData(GROUP_MIME)||dragGroup;if(from&&from!==g.key)onReorderGroups(from,g.key);clearDrag()}} onDragEnd={clearDrag}>
+                <div className="rail-group-head" title={recent ? g.key : `${g.key}\nDrag to move this folder`} draggable={!recent} onDragStart={e=>{e.stopPropagation();e.dataTransfer.effectAllowed='move';e.dataTransfer.setData(GROUP_MIME,g.key);setDragGroup(g.key)}} onDragOver={e=>{if(!e.dataTransfer.types.includes(GROUP_MIME)&&dragKey.current===null)return;e.preventDefault();e.dataTransfer.dropEffect='move';setOverGroup(g.key)}} onDrop={e=>{if(!e.dataTransfer.types.includes(GROUP_MIME)&&dragKey.current===null)return;e.preventDefault();e.stopPropagation();const from=e.dataTransfer.getData(GROUP_MIME)||dragGroup||dragKey.current;if(from&&from!==g.key)onReorderGroups(from,g.key);clearDrag()}} onDragEnd={clearDrag}>
                   <span className="rail-group-name">{g.name || shortCwd(g.key) || '/'}</span>
                   {hiddenToggle(g.key, g.hidden)}
                 </div>
