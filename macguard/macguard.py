@@ -50,6 +50,9 @@ DEFAULTS = {
     # Processi usa-e-getta che possono esplodere: chiusi oltre la soglia (GB) quando il livello non è ok.
     # claude-history: una ricerca lexical arriva a 8,7 GB di picco (misurato il 21/10).
     "kill_runaway_gb": {"claude-history": 3.0},
+    # 11/12: TerminAI Browser counts too. Hidden (not in the pane, no window of its own) and at least this big: closed
+    # before any chat is paused. Logins stay in its profile; `terminai browser open` brings it back.
+    "browser_close_gb": 0.3,
     "notify_gap_s": 600,
     "top_every_s": 30,
     "keep_log_days": 7,
@@ -278,9 +281,34 @@ def session_trees(rows, c):
     return res
 
 
+APP = re.compile(r"/([^/]+)\.app/")
+BROWSER_APP = "TerminAI Browser"
+GLUE = os.path.expanduser("~/Library/Application Support/clipwave-term/TerminAI Browser/glue.json")
+
+
+def apps(rows):
+    """Memory per app: every helper of an app (Chrome, TerminAI Browser...) counted under it. [(name, KB, pids)], biggest first."""
+    out = {}
+    for pid, r in rows.items():
+        m = APP.search(r[3])
+        key = m.group(1) if m else r[4]
+        k = out.setdefault(key, [0, []])
+        k[0] += r[1]
+        k[1].append(pid)
+    return sorted(((k, v[0], v[1]) for k, v in out.items()), key=lambda x: -x[1])
+
+
 def top_text(rows, n=3):
-    big = sorted(rows.items(), key=lambda kv: -kv[1][1])[:n]
-    return ", ".join("%s %.1f GB" % (r[4][:24], r[1] / 2 ** 20) for _, r in big)
+    return ", ".join("%s %.1f GB" % (k[:24], kb / 2 ** 20) for k, kb, _ in apps(rows)[:n])
+
+
+def browser_hidden():
+    """TerminAI Browser out of sight: TerminAI's glue file says hidden (not in the pane, no window of its own)."""
+    try:
+        with open(GLUE) as f:
+            return json.load(f).get("mode") == "hidden"
+    except (OSError, ValueError):
+        return False
 
 
 def take_request(path):
@@ -418,6 +446,23 @@ class Guard:
         sent = notify(c["label"] + title, text, sound)
         self.event("notifica%s: %s | %s" % ("" if sent else " NON INVIATA (osascript fallito)", title, text), c)
 
+    def close_browser(self, c, rows):
+        """Before pausing any chat: the TerminAI Browser, when nobody can see it, is closed first (11/12)."""
+        b = next((a for a in apps(rows) if a[0] == BROWSER_APP), None)
+        if not b or b[1] / 2 ** 20 < c["browser_close_gb"] or not browser_hidden():
+            return False
+        main = [p for p in b[2] if "/%s.app/Contents/MacOS/" % BROWSER_APP in rows[p][3] and rows[p][0] not in b[2]]
+        if not c["dry_run"]:
+            for p in main:
+                try:
+                    os.kill(p, signal.SIGTERM)
+                except OSError:
+                    pass
+        self.event("CHIUSO %s nascosto (%.1f GB) prima di mettere in pausa le chat" % (BROWSER_APP, b[1] / 2 ** 20), c)
+        self.say("browser", "Chiuso TerminAI Browser (%.1f GB)" % (b[1] / 2 ** 20),
+                 "Era nascosto e il Mac era critico. I login restano: si riapre da solo quando serve.", c)
+        return bool(main)
+
     def pause_one(self, c, rows):
         cands = pausable(session_trees(rows, c), self.paused, self.held, time.time(), c)
         if not cands:
@@ -524,7 +569,11 @@ class Guard:
             self.pause_ref = None
         elif (not killed and time.time() - self.last_pause >= c["pause_gap_s"] and len(self.paused) < c["max_paused"]
               and (self.pause_ref is None or worse(m, self.pause_ref, c))):
-            self.pause_one(c, rows or proc_table())
+            rows = rows or proc_table()
+            if self.close_browser(c, rows):
+                self.last_pause = time.time()
+            else:
+                self.pause_one(c, rows)
             self.pause_ref = m
         self.ok_run = self.ok_run + 1 if self.level < 2 and memory_relaxed(m, c) else 0
         if time.time() - self.last_blindcheck >= 60:
@@ -671,6 +720,14 @@ def selftest():
     order = [x["name"] for x in sorted(chats, key=lambda x: (importance(x, c), -x["rss_gb"]))]
     ok &= order[0] == "✳ Tweet fact check" and order[-1].endswith("Check Daily")
     print("%s pausa per importanza: prima le domande laterali, per ultime le daily %s" % ("PASS" if order[0] == "✳ Tweet fact check" and order[-1].endswith("Check Daily") else "FAIL", order))
+    # 11/12: the browser's helpers count under the browser, so it shows up among the heaviest.
+    R = {1: (0, 100, "S", "/Applications/TerminAI Browser.app/Contents/MacOS/TerminAI Browser", "TerminAI Browser"),
+         2: (1, 400, "S", "/Applications/TerminAI Browser.app/Contents/Frameworks/X.framework/Helpers/Chromium Helper (Renderer).app/Contents/MacOS/Chromium Helper (Renderer)", "Chromium Helper"),
+         3: (1, 400, "S", "/Applications/TerminAI Browser.app/Contents/Frameworks/X.framework/Helpers/Chromium Helper (Renderer).app/Contents/MacOS/Chromium Helper (Renderer)", "Chromium Helper"),
+         4: (0, 700, "S", "/opt/bin/claude", "claude")}
+    a = [(k, kb) for k, kb, _ in apps(R)]
+    ok &= a[0] == ("TerminAI Browser", 900)
+    print("%s browser contato come un'app sola %s" % ("PASS" if a[0] == ("TerminAI Browser", 900) else "FAIL", a))
     return ok
 
 
