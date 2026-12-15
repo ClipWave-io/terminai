@@ -192,7 +192,8 @@ export function createApp(pool, config) {
         && !(req.method === 'GET' && /^\/api\/companies\/[0-9a-f-]{36}\/files(\/[0-9a-f-]{36})?$/.test(path))
         // The To-do: a bot key reads the shared page and adds or changes one task at a time; it never deletes one.
         && !(req.method === 'GET' && /^\/api\/companies\/[0-9a-f-]{36}\/tasks$/.test(path))
-        && !(req.method === 'PUT' && /^\/api\/companies\/[0-9a-f-]{36}\/tasks\/(?!people$)[A-Za-z0-9_-]{1,80}$/.test(path)))
+        && !(req.method === 'POST' && /^\/api\/companies\/[0-9a-f-]{36}\/tasks$/.test(path))
+        && !(['PUT', 'PATCH'].includes(req.method) && /^\/api\/companies\/[0-9a-f-]{36}\/tasks\/(?!people$)[A-Za-z0-9_-]{1,80}$/.test(path)))
         return json(res, 403, { error: 'A bot key can list, read and message shared sessions, and read and update the To-do, only.' });
       // A shared team file, for anyone with its link: PDFs, pictures, audio and video open in the browser, the rest downloads.
       const shared = path.match(/^\/f\/([A-Za-z0-9_-]{43})$/);
@@ -791,10 +792,10 @@ export function createApp(pool, config) {
       if (match) {
         const u0 = await botAuth(req).catch(() => null);
         if (u0) {
-          const tasks = (req.method === 'GET' && match[2] === '/tasks') || (req.method === 'PUT' && /^\/tasks\/(?!people$)[A-Za-z0-9_-]{1,80}$/.test(match[2] || ''));
+          const tasks = (['GET', 'POST'].includes(req.method) && match[2] === '/tasks') || (['PUT', 'PATCH'].includes(req.method) && /^\/tasks\/(?!people$)[A-Za-z0-9_-]{1,80}$/.test(match[2] || ''));
           requireThat(match[1] === u0.bot_company && (tasks || /^\/(conversations|conversations\/[0-9a-f-]{36}\/messages|agent|agent\/[0-9a-f-]{36}\/replies)$/.test(match[2] || '') && (req.method === 'GET' || (req.method === 'POST' && match[2] === '/agent'))), 403, 'A bot key can list, read and message shared sessions, and read and update the To-do, only.');
           // Changing a task needs a full-access key: 'read' and 'reply' keys only read the To-do.
-          if (req.method === 'PUT') requireThat(u0.bot_scope === 'full', 403, 'This bot key cannot change the To-do.');
+          if (tasks && req.method !== 'GET') requireThat(u0.bot_scope === 'full', 403, 'This bot key cannot change the To-do.');
         }
       }
       requireThat(match,404,'Not found.');
@@ -1266,6 +1267,47 @@ export function createApp(pool, config) {
           await db.query('DELETE FROM manager_task_people WHERE company_id=$1 AND user_id=$2',[companyId,user.id]);
           await db.query('INSERT INTO manager_task_people(company_id,key,user_id) VALUES($1,$2,$3) ON CONFLICT (company_id,key) DO UPDATE SET user_id=$3',[companyId,key,user.id]);
           return {ok:true};
+        }
+        // The simple To-do routes (people, apps and bot keys alike): POST /tasks adds one from a title, PATCH /tasks/<id>
+        // changes only the fields sent. Same checks as the full PUT below; the server fills in id, order, times and who.
+        const patchMatch=tail.match(/^\/tasks\/(?!people$)([A-Za-z0-9_-]{1,80})$/);
+        if((tail==='/tasks'&&req.method==='POST')||(patchMatch&&req.method==='PATCH')) {
+          requireThat(member.role!=='viewer',403,'Viewers cannot change the To-do.');
+          const people=await taskPeople(), mine=people.find(p=>p.id===user.id), myKey=mine?.key??`u:${user.id}`;
+          const fields={};
+          if(input.title!==undefined)fields.title=input.title;
+          if(input.notes!==undefined){requireThat(typeof input.notes==='string',400,'Notes must be text.');fields.notes=input.notes;}
+          if(input.status!==undefined)fields.status=input.status;
+          if(input.assignee!==undefined)fields.assignee=input.assignee;
+          if(input.product!==undefined)fields.product=input.product??'';
+          if(input.order!==undefined){requireThat(Number.isFinite(input.order),400,'Invalid order.');fields.order=input.order;}
+          let id, had=null;
+          if(patchMatch){
+            id=patchMatch[1];
+            ({rows:[had]}=await db.query('SELECT data,deleted_at FROM manager_tasks WHERE company_id=$1 AND id=$2',[companyId,id]));
+            requireThat(had&&!had.deleted_at,404,'No such task.');
+            requireThat(sees(had.data.product),403,'You have no access to that product.');
+            requireThat(Object.keys(fields).length,400,'Nothing to change.');
+          } else {
+            id=randomUUID();
+            requireThat(input.title!==undefined,400,'A task needs a title.');
+          }
+          const now=new Date().toISOString();
+          const task=patchMatch?{...had.data,...fields}:{notes:'',status:'open',assignee:myKey,product:'',...fields,id,createdAt:now,createdBy:myKey};
+          if(!patchMatch&&fields.order===undefined){
+            const {rows:[top]}=await db.query(`SELECT min((data->>'order')::float8) AS o FROM manager_tasks WHERE company_id=$1 AND deleted_at IS NULL AND data->>'assignee' IS NOT DISTINCT FROM $2 AND (data->>'order') ~ '^-?[0-9.]+$'`,[companyId,task.assignee??null]);
+            task.order=(top?.o??0)-1000;
+          }
+          requireThat(typeof task.title==='string'&&task.title.trim()&&task.title.length<=500,400,'A task needs a title.');
+          requireThat(['open','doing','done'].includes(task.status),400,'Invalid status.');
+          requireThat([null,'ilai','livio','both'].includes(task.assignee??null)||people.some(p=>p.key===task.assignee&&p.key.startsWith('u:')),400,'Invalid column.');
+          requireThat(sees(task.product),403,'You have no access to that product.');
+          requireThat(JSON.stringify(task).length<=60000,413,'That task is too long.');
+          const data={...task,assignee:task.assignee??null,updatedAt:now,updatedBy:myKey};
+          if(user.bot_id)data.via=`bot:${user.bot_name}`;else delete data.via;
+          await db.query(`INSERT INTO manager_tasks(company_id,id,data,changed_by) VALUES($1,$2,$3,$4)
+            ON CONFLICT (company_id,id) DO UPDATE SET data=$3,updated_at=now(),deleted_at=NULL,changed_by=$4`,[companyId,id,data,user.id]);
+          return {task:data};
         }
         const taskMatch=tail.match(/^\/tasks\/([A-Za-z0-9_-]{1,80})$/);
         if(taskMatch&&['PUT','DELETE'].includes(req.method)) {

@@ -235,6 +235,15 @@ test('real PostgreSQL: open sign-up, private notes stay private, the team board 
   assert.equal((await asBot(`/api/companies/${alpha.id}/tasks/people`,{method:'PUT',data:{key:'ilai'}})).status,403,'bot never takes a column');
   const humanEdit=(await request(`/api/companies/${alpha.id}/tasks/bot-task-1`,{token:a.body.token,method:'PUT',data:{task:{...madeByBot,title:'Edited by Ada'}}})).body.task;
   assert.equal(humanEdit.via,undefined,'a person editing it clears the bot mark');
+  // The simple routes: add from a title (lands in the maker's column, on top), finish by status only.
+  const simpleAdd=await asBot(`/api/companies/${alpha.id}/tasks`,{method:'POST',data:{title:'Simple add',notes:'n'}});
+  assert.equal(simpleAdd.status,200);assert.equal(simpleAdd.body.task.status,'open');assert.equal(simpleAdd.body.task.via,'bot:Grokbot');assert.ok(simpleAdd.body.task.id&&typeof simpleAdd.body.task.order==='number');
+  const simpleDone=await asBot(`/api/companies/${alpha.id}/tasks/${simpleAdd.body.task.id}`,{method:'PATCH',data:{status:'done'}});
+  assert.equal(simpleDone.status,200);assert.equal(simpleDone.body.task.title,'Simple add');assert.equal(simpleDone.body.task.notes,'n');assert.equal(simpleDone.body.task.status,'done');
+  assert.equal((await asBot(`/api/companies/${alpha.id}/tasks/${simpleAdd.body.task.id}`,{method:'PATCH',data:{status:'nope'}})).status,400);
+  assert.equal((await asBot(`/api/companies/${alpha.id}/tasks/no-such-task`,{method:'PATCH',data:{status:'done'}})).status,404);
+  assert.equal((await asBot(`/api/companies/${alpha.id}/tasks`,{method:'POST',data:{}})).status,400,'a title is needed');
+  assert.equal((await asBot(`/api/companies/${alpha.id}/tasks/people`,{method:'PATCH',data:{status:'done'}})).status,403);
   assert.equal((await asBot(`/api/companies/${alpha.id}/agent`,{method:'POST',data:{toUser:mo.body.user.id,content:'hi'}})).status,403,'a bot key never messages a person');
   // Team files: a bot key lists and downloads them (read-only), never uploads.
   assert.equal((await asBot(`/api/companies/${alpha.id}/files`)).status,200,'bot lists files');
@@ -256,6 +265,7 @@ test('real PostgreSQL: open sign-up, private notes stay private, the team board 
   assert.equal((await request(B,{token:a.body.token,method:'PATCH',data:{scope:'read'}})).status,200);
   assert.equal((await asBot(`/api/companies/${alpha.id}/agent`,{method:'POST',data:{to:tabB.id,content:'x'}})).status,403,'read-only');
   assert.equal((await asBot(`/api/companies/${alpha.id}/tasks`)).status,200,'read-only still reads the To-do');
+  assert.equal((await asBot(`/api/companies/${alpha.id}/tasks`,{method:'POST',data:{title:'x'}})).status,403,'read-only never adds');
   assert.equal((await asBot(`/api/companies/${alpha.id}/tasks/bot-task-1`,{method:'PUT',data:{task:{id:'bot-task-1',title:'x',status:'open',assignee:'ilai'}}})).status,403,'read-only never changes it');
   assert.equal((await request(B,{token:a.body.token,method:'PATCH',data:{scope:'reply',approval:'every'}})).status,200);
   assert.equal((await asBot(`/api/companies/${alpha.id}/agent`,{method:'POST',data:{to:tabB.id,content:'x'}})).status,403,'not asked');
