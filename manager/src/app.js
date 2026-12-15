@@ -189,8 +189,11 @@ export function createApp(pool, config) {
       // A bot key (tbot_) reaches its own routes only: listing, reading and messaging shared sessions. Never sign-in
       // hand-offs, device approval, the account, sessions or passwords, which would turn it into its maker's account.
       if (/^Bearer tbot_/.test(req.headers.authorization || '') && !/^\/api\/companies\/[^/]+\/(conversations|conversations\/[0-9a-f-]{36}\/messages|agent|agent\/[0-9a-f-]{36}\/replies)$/.test(path)
-        && !(req.method === 'GET' && /^\/api\/companies\/[0-9a-f-]{36}\/files(\/[0-9a-f-]{36})?$/.test(path)))
-        return json(res, 403, { error: 'A bot key can list, read and message shared sessions only.' });
+        && !(req.method === 'GET' && /^\/api\/companies\/[0-9a-f-]{36}\/files(\/[0-9a-f-]{36})?$/.test(path))
+        // The To-do: a bot key reads the shared page and adds or changes one task at a time; it never deletes one.
+        && !(req.method === 'GET' && /^\/api\/companies\/[0-9a-f-]{36}\/tasks$/.test(path))
+        && !(req.method === 'PUT' && /^\/api\/companies\/[0-9a-f-]{36}\/tasks\/(?!people$)[A-Za-z0-9_-]{1,80}$/.test(path)))
+        return json(res, 403, { error: 'A bot key can list, read and message shared sessions, and read and update the To-do, only.' });
       // A shared team file, for anyone with its link: PDFs, pictures, audio and video open in the browser, the rest downloads.
       const shared = path.match(/^\/f\/([A-Za-z0-9_-]{43})$/);
       if ((req.method === 'GET' || req.method === 'HEAD') && shared) {
@@ -787,7 +790,12 @@ export function createApp(pool, config) {
       const match = path.match(/^\/api\/companies\/([^/]+)(\/.*)?$/);
       if (match) {
         const u0 = await botAuth(req).catch(() => null);
-        if (u0) requireThat(match[1] === u0.bot_company && /^\/(conversations|conversations\/[0-9a-f-]{36}\/messages|agent|agent\/[0-9a-f-]{36}\/replies)$/.test(match[2] || '') && (req.method === 'GET' || (req.method === 'POST' && match[2] === '/agent')), 403, 'A bot key can list, read and message shared sessions only.');
+        if (u0) {
+          const tasks = (req.method === 'GET' && match[2] === '/tasks') || (req.method === 'PUT' && /^\/tasks\/(?!people$)[A-Za-z0-9_-]{1,80}$/.test(match[2] || ''));
+          requireThat(match[1] === u0.bot_company && (tasks || /^\/(conversations|conversations\/[0-9a-f-]{36}\/messages|agent|agent\/[0-9a-f-]{36}\/replies)$/.test(match[2] || '') && (req.method === 'GET' || (req.method === 'POST' && match[2] === '/agent'))), 403, 'A bot key can list, read and message shared sessions, and read and update the To-do, only.');
+          // Changing a task needs a full-access key: 'read' and 'reply' keys only read the To-do.
+          if (req.method === 'PUT') requireThat(u0.bot_scope === 'full', 403, 'This bot key cannot change the To-do.');
+        }
       }
       requireThat(match,404,'Not found.');
       const companyId=uuid(match[1]), tail=match[2]||'', input=unsafe(req.method) && req.method!=='DELETE' ? await body(req) : {};
@@ -1280,6 +1288,8 @@ export function createApp(pool, config) {
           const data={...task,assignee:task.assignee??null,updatedAt:typeof task.updatedAt==='string'&&!Number.isNaN(Date.parse(task.updatedAt))?task.updatedAt:new Date().toISOString()};
           // A member signs their own edits; the partners' Macs copy tasks signed by whoever made them, so theirs are kept as sent.
           if(mine?.key.startsWith('u:')){data.updatedBy=mine.key;data.createdBy=had?.data?.createdBy??mine.key;}
+          // A bot's change is marked as the bot's, so both people's Activity shows who did it.
+          if(user.bot_id)data.via=`bot:${user.bot_name}`;else delete data.via;
           await db.query(`INSERT INTO manager_tasks(company_id,id,data,changed_by) VALUES($1,$2,$3,$4)
             ON CONFLICT (company_id,id) DO UPDATE SET data=$3,updated_at=now(),deleted_at=NULL,changed_by=$4`,[companyId,id,data,user.id]);
           return {task:data};
