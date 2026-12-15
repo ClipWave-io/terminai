@@ -34,12 +34,17 @@ function openLink(uri: string) {
   if (uri === lastLink.uri && Date.now() - lastLink.at < 500) return
   lastLink = { uri, at: Date.now() }; window.open(uri)
 }
+// A link wraps over a few rows at most: look no further than that around the click. Past the buffer's last row
+// getLine() does not return undefined once the scrollback is full, it starts again from the top (the buffer is
+// circular), so with every row a wrapped one (a TUI's screen, a long line still printing) an unbounded walk never
+// ended: one click took the window from 200 MB to 1.5 GB and V8 down with it (07/12/2026, three times).
+const URL_ROWS = 64
 function urlAtCell(term: Terminal, col: number, row: number): string {
   const buf = term.buffer.active, y = buf.viewportY + row
   let start = y
-  while (start > 0 && buf.getLine(start)?.isWrapped) start--
+  while (start > 0 && y - start < URL_ROWS && buf.getLine(start)?.isWrapped) start--
   let text = ''
-  for (let i = start; ; i++) { const line=buf.getLine(i); if(!line || (i>start && !line.isWrapped))break; text+=line.translateToString(false).padEnd(term.cols) }
+  for (let i = start; i < buf.length && i - start < 2 * URL_ROWS; i++) { const line=buf.getLine(i); if(!line || (i>start && !line.isWrapped))break; text+=line.translateToString(false).padEnd(term.cols) }
   const idx=(y-start)*term.cols+col
   for(const match of text.matchAll(/https?:\/\/[^\s"'<>`]+/g)) if(idx>=match.index! && idx<match.index!+match[0].length)return match[0].replace(/[.,;:!?)\]]+$/, '')
   return ''

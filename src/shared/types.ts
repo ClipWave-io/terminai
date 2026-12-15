@@ -414,6 +414,8 @@ export interface Prefs {
   newTabCommand: string
   /** the built-in browser pane, still in beta: hidden unless turned on in Settings */
   browserBeta: boolean
+  /** start TerminAI Browser, out of sight, when TerminAI starts (so its pane opens at once); off: only when asked for */
+  browserAtLaunch: boolean
   /** install a downloaded update by itself at night, when nothing is running */
   nightUpdates: boolean
   /** a notice when a tab's conversation finishes a turn; a click opens that tab */
@@ -527,6 +529,7 @@ export const DEFAULT_PREFS: Prefs = {
   newTabAgent: 'claude',
   newTabCommand: '',
   browserBeta: false,
+  browserAtLaunch: false,
   nightUpdates: true,
   doneNotices: true,
   worklogSkip: [],
