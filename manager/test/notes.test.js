@@ -244,6 +244,24 @@ test('real PostgreSQL: open sign-up, private notes stay private, the team board 
   assert.equal((await asBot(`/api/companies/${alpha.id}/tasks/no-such-task`,{method:'PATCH',data:{status:'done'}})).status,404);
   assert.equal((await asBot(`/api/companies/${alpha.id}/tasks`,{method:'POST',data:{}})).status,400,'a title is needed');
   assert.equal((await asBot(`/api/companies/${alpha.id}/tasks/people`,{method:'PATCH',data:{status:'done'}})).status,403);
+  // Topics: `tags` is normalised (lowercase, no '#', each once), checked on the simple routes, and GET adds `topics` (tags + #hashtags).
+  const tagged=await asBot(`/api/companies/${alpha.id}/tasks`,{method:'POST',data:{title:'Fix signup #Onboarding',notes:'see https://x.test/a#frag',product:'',tags:['#SEO','seo','growth_2026']}});
+  assert.equal(tagged.status,200);assert.deepEqual(tagged.body.task.tags,['seo','growth_2026']);
+  const taggedId=tagged.body.task.id,tagUrl=`/api/companies/${alpha.id}/tasks/${taggedId}`;
+  const tagList=(await asBot(`/api/companies/${alpha.id}/tasks`)).body.tasks.find(t=>t.id===taggedId);
+  assert.deepEqual(tagList.tags,['seo','growth_2026']);assert.deepEqual(tagList.topics,['seo','growth_2026','onboarding'],'tags, then hashtags; not a URL fragment');
+  assert.ok(Array.isArray((await asBot(`/api/companies/${alpha.id}/tasks`)).body.tasks.find(t=>t.id==='bot-task-1').tags),'every task has tags, [] when none');
+  const retagged=await asBot(tagUrl,{method:'PATCH',data:{tags:['seo','onboarding']}});
+  assert.equal(retagged.status,200);assert.deepEqual(retagged.body.task.tags,['seo','onboarding']);assert.equal(retagged.body.task.title,'Fix signup #Onboarding','only the tags change');
+  assert.equal(retagged.body.task.topics,undefined,'topics are never stored');
+  for(const bad of ['seo',['has space'],['ümlaut'],['x'.repeat(33)],[1],Array.from({length:13},(_,i)=>`t${i}`)])
+    assert.equal((await asBot(tagUrl,{method:'PATCH',data:{tags:bad}})).status,400,`rejects ${JSON.stringify(bad).slice(0,40)}`);
+  assert.deepEqual((await asBot(tagUrl,{method:'PATCH',data:{tags:[]}})).body.task.tags,[],'[] clears them');
+  // A Mac's full PUT keeps working with odd tags: they are cleaned, never refused; a `topics` it sends back is dropped.
+  const tagPut=await asBot(tagUrl,{method:'PUT',data:{task:{...tagList,tags:['Ok','bad tag','ok'],topics:['stale']}}});
+  const {tags:_t,topics:_p,...withoutTags}=tagList;
+  assert.deepEqual((await asBot(tagUrl,{method:'PUT',data:{task:{...withoutTags,title:'From an older app'}}})).body.task.tags,['ok'],'a PUT without the field keeps the tags');
+  assert.equal(tagPut.status,200);assert.deepEqual(tagPut.body.task.tags,["ok"]);assert.equal(tagPut.body.task.topics,undefined);
   assert.equal((await asBot(`/api/companies/${alpha.id}/agent`,{method:'POST',data:{toUser:mo.body.user.id,content:'hi'}})).status,403,'a bot key never messages a person');
   // Team files: a bot key lists and downloads them (read-only), never uploads.
   assert.equal((await asBot(`/api/companies/${alpha.id}/files`)).status,200,'bot lists files');

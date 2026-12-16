@@ -5,6 +5,7 @@ import { SharedNotes } from './SharedNotes'
 import { createPortal } from 'react-dom'
 import type { JSX } from 'react'
 import { DEFAULT_LIST, isMemberKey, mentionsOf } from '../../shared/types'
+import { normalizeTags, topicsOf } from '../../shared/topics'
 import type { Prefs, Task, TaskActivity, TaskInput, TaskList, TaskListPage, TaskScope, TasksUser } from '../../shared/types'
 import { TodoHistory, when } from './TodoHistory'
 import './todos.css'
@@ -147,6 +148,8 @@ export function TodoSheet({ user, team = true, onUser, onClose, onSync, tabs, on
   const [askList, setAskList] = useState<TaskListPage | null>(null)
   /** The shared task whose history is open. */
   const [history, setHistory] = useState<Task | null>(null)
+  // The topic filter (#seo): a click on a topic chip or the Topics part of the menu; only while the sheet is open.
+  const [topic, setTopic] = useState<string | null>(null)
   const seq = useRef(0)
   const sheet = useRef<HTMLElement>(null)
   // What the main process last returned: the undo history reads it between renders.
@@ -378,6 +381,7 @@ export function TodoSheet({ user, team = true, onUser, onClose, onSync, tabs, on
           ...(pages.length > 1 ? [{ heading: 'Move to list' }, ...pages.map(p => ({ label: p.name, checked: pageOf(task, pages) === p.id, run: set({ list: p.id }) }))] : [])]
         : [null, { heading: 'Move to' }, ...targets.map(a => ({ label: label(a), checked: task.assignee === a, run: set({ assignee: a }) })), { label: 'Make private…', run: () => setConfirm(task.id) }]),
       null, { heading: 'Product' }, { input: task.product, placeholder: 'e.g. ManyMotions', run: (product: string) => void save(scope, { id: task.id, product }) },
+      { heading: 'Topics' }, { input: (task.tags ?? []).join(' '), placeholder: 'e.g. seo onboarding', run: (tags: string) => { const next = normalizeTags(tags); if (next.join(' ') !== (task.tags ?? []).join(' ')) void save(scope, { id: task.id, tags: next }) } },
       !task.notes && { label: 'Add note', run: () => setNoteFor(task.id) },
       scope === 'shared' && !member && !mentionsOf(`${task.title}\n${task.notes}`).includes(other) && { label: `Tag ${NAME[other]}`, run: set({ notes: `${task.notes}${task.notes ? '\n' : ''}@${NAME[other]}` }) },
       { label: 'Add image…', run: () => void act(() => window.term.todos.pickImages(scope, task.id)) },
@@ -398,7 +402,10 @@ export function TodoSheet({ user, team = true, onUser, onClose, onSync, tabs, on
   const [notesProduct, setNotesProduct] = useState(''), [notesProducts, setNotesProducts] = useState<string[]>([])
   const products = [...new Set([...assigned, ...[...shared, ...personal].map(task => task.product.trim()).filter(Boolean)])].sort((a, b) => a.localeCompare(b))
   const picked = prefs.products.filter(p => p === '' || products.includes(p))
-  const inFilter = (task: Task) => !picked.length || picked.includes(task.product.trim())
+  // Topics: every task's tags and #hashtags; a topic picked shows only its tasks (on top of the product filter).
+  const topics = [...new Set([...shared, ...personal].flatMap(topicsOf))].sort((a, b) => a.localeCompare(b))
+  const topicOn = topic && topics.includes(topic) ? topic : null
+  const inFilter = (task: Task) => (!picked.length || picked.includes(task.product.trim())) && (!topicOn || topicsOf(task).includes(topicOn))
   const toggleProduct = (product: string) => onPrefs({ todoProducts: picked.includes(product) ? picked.filter(p => p !== product) : [...picked, product] })
   const to = (assignee: Assignee) => shared.filter(task => task.assignee === assignee && inFilter(task))
   /** One person's column: their tasks, a "New task" row, their completed ones. */
@@ -452,6 +459,7 @@ export function TodoSheet({ user, team = true, onUser, onClose, onSync, tabs, on
     fresh={scope === 'shared' && unseen.includes(task.id) ? { by: `${nameOf(task.updatedBy)}${task.updatedVia === 'ai' ? '’s AI' : ''}`, at: task.updatedAt, added: task.createdAt === task.updatedAt } : null} onHistory={() => openHistory(task)}
     tags={{ people: member ? ['Ilai', 'Matteo'] : [NAME[other], NAME[partner]], products }} onDropTask={dropTask}
     product={task.product ? { on: picked.length === 1 && picked[0] === task.product.trim(), toggle: () => onPrefs({ todoProducts: picked.length === 1 && picked[0] === task.product.trim() ? [] : [task.product.trim()] }) } : null} me={me}
+    topic={{ on: topicOn, toggle: (t: string) => setTopic(topicOn === t ? null : t) }}
     confirming={confirm === task.id} openNote={noteFor === task.id} selected={sel.includes(task.id)} cut={clip?.mode === 'cut' && clip.ids.includes(task.id)}
     onSave={save} onImage={act} onLeave={onClose} onPrivate={() => move('shared', task.id)} onConfirm={on => setConfirm(on ? task.id : null)} onDelete={() => setAsk([task.id])} onNoteOpened={() => setNoteFor(null)}
     onSelect={how => select(task.id, how)} onMenu={(x, y, up) => openMenu(task, scope, x, y, up)} onEnter={section === undefined ? undefined : () => setLayout(l => ({ ...l, draft: { section, after: task.id } }))} />
@@ -546,12 +554,14 @@ export function TodoSheet({ user, team = true, onUser, onClose, onSync, tabs, on
   }
   // Rebuilt on every render while open, so a ticked column or product shows its check at once.
   const showItems = (): MenuItem[] => !shareOn ? [{ heading: 'Lists' }, ...pages.map(p => ({ label: p.name, checked: p.id === current.id, run: () => goPage(pages.indexOf(p)) })), { label: 'New list', run: () => void newList() },
-                ...productItems().map(item => item && 'heading' in item ? { heading: 'Products' } : item)]
+                ...productItems().map(item => item && 'heading' in item ? { heading: 'Products' } : item), ...topicItems()]
     : [{ heading: 'Show' }, { label: 'Shared', checked: view === 'shared', run: () => setView('shared') }, { heading: 'Private, only on this Mac' },
                 ...pages.map(p => ({ label: p.name, checked: view === 'private' && p.id === current.id, run: () => { setView('private'); goPage(pages.indexOf(p)) } })), { label: 'New list', run: () => void newList() },
                 { heading: 'Shared columns' }, ...columns.map(col => ({ label: col.label, checked: !prefs.hiddenColumns.includes(col.key), keep: true, run: () => { setView('shared'); setColumn(col.key, prefs.hiddenColumns.includes(col.key)) } })),
                 // The products in the same menu: one button for everything the page shows.
-                ...productItems().map(item => item && 'heading' in item ? { heading: 'Products' } : item)]
+                ...productItems().map(item => item && 'heading' in item ? { heading: 'Products' } : item), ...topicItems()]
+  const topicItems = (): MenuItem[] => !topics.length ? [] : [{ heading: 'Topics' }, { label: 'All topics', checked: !topicOn, run: () => setTopic(null) },
+    ...topics.map(t => ({ label: `#${t}`, checked: topicOn === t, run: () => setTopic(topicOn === t ? null : t) }))]
   const productItems = (): MenuItem[] => [{ heading: 'Show products' }, { label: 'All products', checked: !picked.length, run: () => onPrefs({ todoProducts: [] }) },
     ...products.map(product => ({ label: product, checked: picked.includes(product), keep: true, run: () => toggleProduct(product) })),
     { label: 'No product', checked: picked.includes(''), keep: true, run: () => toggleProduct('') }]
@@ -582,6 +592,7 @@ export function TodoSheet({ user, team = true, onUser, onClose, onSync, tabs, on
             <span className={`todo-drop-sub${picked.length ? ' on' : ''}`}>{picked.length ? picked.length === 1 ? picked[0] || 'No product' : `${picked[0] || 'No product'} +${picked.length - 1}` : 'All products'}</span><Chevron /></button>
           {view === 'shared' && hidden.length > 0 && <button className="todo-link todo-hidden-cols" title={`Hidden: ${hidden.map(c => c.label).join(', ')}`}
             onClick={() => onPrefs({ todoHiddenColumns: [] })}>{hidden.length} hidden · Show all</button>}
+          {topicOn && <button className="todo-tag todo-topic on" title="Show every topic again" onClick={() => setTopic(null)}>#{topicOn} ×</button>}
         </div>}
         </div>
         {user && <span className="todo-seg" role="tablist" aria-label="Tasks or notes">
@@ -664,7 +675,7 @@ export function TodoSheet({ user, team = true, onUser, onClose, onSync, tabs, on
  * `lock`: a private task in a list that mixes both (my completed ones). `other`: who loses a task made private.
  * `confirming`: the row asks "Make it private?"; deleting is asked by the sheet (onDelete).
  */
-function TaskRow({ task, scope, lock, other, session, fresh, onHistory, product, me, tags, onDropTask, confirming, openNote, selected, cut, onSave, onImage, onLeave, onPrivate, onConfirm, onDelete, onNoteOpened, onSelect, onMenu, onEnter }: {
+function TaskRow({ task, scope, lock, other, session, fresh, onHistory, product, topic, me, tags, onDropTask, confirming, openNote, selected, cut, onSave, onImage, onLeave, onPrivate, onConfirm, onDelete, onNoteOpened, onSelect, onMenu, onEnter }: {
   task: Task; scope: TaskScope; lock: boolean; other: string; confirming: boolean; openNote: boolean; selected: boolean; cut: boolean; onSave: Save
   /** The tab of this Mac that started it (`terminai todo start`); `open` goes there, missing when the tab is closed. */
   session: { name: string; open?: () => void } | null
@@ -676,6 +687,8 @@ function TaskRow({ task, scope, lock, other, session, fresh, onHistory, product,
   fresh: { by: string; at: string; added: boolean } | null; onHistory: () => void
   /** The product tag: a click shows only that product's tasks, again shows them all. */
   product: { on: boolean; toggle: () => void } | null; me: string
+  /** The topic chips (tags and #hashtags): a click shows only that topic's tasks, again shows them all. */
+  topic: { on: string | null; toggle: (topic: string) => void }
   /** What @ offers in the title and the note: the two people, then the products. */
   tags: Tags
   /** This row was dropped on `target` (a row), above or below its middle. */
@@ -777,6 +790,7 @@ function TaskRow({ task, scope, lock, other, session, fresh, onHistory, product,
         {task.status === 'doing' && <span className="todo-tag doing">in progress</span>}
         {session && <button className="todo-tag todo-session" disabled={!session.open} title={session.open ? 'Go to the tab working on it' : 'That tab is closed'} onClick={session.open}><TabIcon />{session.name}</button>}
         {task.product && product && <button className={`todo-tag todo-product${product.on ? ' on' : ''}`} title={product.on ? 'Show every product again' : `Show only ${task.product}`} onClick={product.toggle}>{task.product}</button>}
+        {topicsOf(task).map(t => <button key={t} className={`todo-tag todo-topic${topic.on === t ? ' on' : ''}`} title={topic.on === t ? 'Show every topic again' : `Show only #${t}`} onClick={() => topic.toggle(t)}>#{t}</button>)}
         {lock && <span className="todo-tag" title="Private" aria-label="Private"><Lock /></span>}
         {fresh && <button className="todo-tag todo-fresh" title="See what changed" onClick={onHistory}>{fresh.added ? 'new' : 'edited'} by {fresh.by} · {when(fresh.at)}</button>}
       </div>

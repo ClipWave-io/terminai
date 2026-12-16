@@ -228,6 +228,10 @@ button.todo-circle:hover { border-color: var(--dim); }
 .todo-tag.todo-product { font: inherit; font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 5px; color: var(--todo-product); background: color-mix(in srgb, var(--todo-product) 13%, transparent); border: 0; cursor: pointer; }
 .todo-tag.todo-product:hover { background: color-mix(in srgb, var(--todo-product) 22%, transparent); }
 .todo-tag.todo-product.on { box-shadow: inset 0 0 0 1px var(--todo-product); }
+/* A topic (#seo): quieter than the product, the same shape; a click filters by it. */
+.todo-tag.todo-topic { font: inherit; font-size: 11px; padding: 0 6px; border-radius: 5px; color: var(--dim); background: color-mix(in srgb, var(--fg) 7%, transparent); border: 0; cursor: pointer; }
+.todo-tag.todo-topic:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 12%, transparent); }
+.todo-tag.todo-topic.on { color: var(--fg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 45%, transparent); }
 .todo-drop.todo-products.on { color: var(--todo-product); border-color: color-mix(in srgb, var(--todo-product) 55%, transparent); }
 .todo-mention { color: var(--todo-product); font-weight: 600; }
 .todo-mention.me { padding: 0 2px; border-radius: 3px; background: color-mix(in srgb, var(--todo-yellow) 28%, transparent); color: var(--fg); }

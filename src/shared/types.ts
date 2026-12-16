@@ -89,6 +89,8 @@ export interface Task {
   assignee: TasksUser | 'both' | MemberKey | null
   /** free text, e.g. ManyMotions, Abracadabrax, ResumeNext */
   product: string
+  /** Topics given to the task (seo, onboarding: lowercase, no '#'); with the #hashtags of its title and notes they are its topics (topicsOf in topics.ts). */
+  tags?: string[]
   /** Place in its list after a cut and paste; without it the task sorts by Date.parse(createdAt). */
   order?: number
   /** A private task's list (TaskList.lists); without it, the first one. Never on a shared task. */
@@ -191,7 +193,7 @@ export function mentionsOf(text: string): TasksUser[] {
 }
 
 /** What the To-do sheet sends; the main process stamps the dates and authors. */
-export type TaskInput = Partial<Pick<Task, 'id' | 'title' | 'notes' | 'status' | 'assignee' | 'product' | 'order' | 'list' | 'request'>>
+export type TaskInput = Partial<Pick<Task, 'id' | 'title' | 'notes' | 'status' | 'assignee' | 'product' | 'tags' | 'order' | 'list' | 'request'>>
 export interface TaskRequest { from: TasksUser; urgent?: boolean; status: 'pending' | 'accepted' | 'declined'; reply?: string; at: string; answeredAt?: string }
 
 /** Assigned to me or to both, or unassigned and created by me. resources/terminai.cjs repeats it for --mine. */
