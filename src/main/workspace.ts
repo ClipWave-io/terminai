@@ -222,7 +222,9 @@ export const workspaceTasks = {
   },
   async put(workspace: string, task: unknown): Promise<void> {
     const session = await load(); if (!session) return
-    await request(session.url, `/api/companies/${workspace}/tasks/${encodeURIComponent((task as { id: string }).id)}`, 'PUT', { task }, session.token)
+    // `tags` always goes, [] when none: the server keeps the old tags of a task sent without the field (an older app, the iPhone).
+    const t = task as { id: string; tags?: unknown }
+    await request(session.url, `/api/companies/${workspace}/tasks/${encodeURIComponent(t.id)}`, 'PUT', { task: { ...t, tags: Array.isArray(t.tags) ? t.tags : [] } }, session.token)
   },
   async remove(workspace: string, id: string): Promise<void> {
     const session = await load(); if (!session) return

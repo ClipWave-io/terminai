@@ -541,7 +541,7 @@ app.whenReady().then(() => {
       // conversation keeps its own To-do instead (the agent guide: a task per request, checked at the end).
       hook: async () => ({}),
     },
-    todo: { track: (action, query, session) => todos.track(action, query, session), add: (to, title, note) => todos.addTo(to, title, note), request: (title, note, urgent) => todos.request(title, note, urgent), answer: (q, ok, reply) => todos.answer(q, ok, reply, 'ai'), about: (list, text) => todos.describeList(list, text, true) } })
+    todo: { track: (action, query, session) => todos.track(action, query, session), add: (to, title, note, tags) => todos.addTo(to, title, note, tags), tag: (query, changes) => todos.retag(query, changes), request: (title, note, urgent) => todos.request(title, note, urgent), answer: (q, ok, reply) => todos.answer(q, ok, reply, 'ai'), about: (list, text) => todos.describeList(list, text, true) } })
     .then((control) => app.once('before-quit', control.close))
     .catch((err) => console.error('[control] could not start:', err))
   void (async()=>{

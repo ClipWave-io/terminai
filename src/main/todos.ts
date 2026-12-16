@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, r
 import { dirname, join } from 'node:path'
 import type { Task, TaskActivity, TaskInput, TaskList, TaskListPage, TaskMember, TaskScope, TasksChange, TasksSync, TasksUser, TaskVersion, TaskWorking } from '../shared/types'
 import { DEFAULT_LIST, isMemberKey, isMine, mentionsOf } from '../shared/types'
+import { MAX_TAGS, normalizeTag, normalizeTags } from '../shared/topics'
 
 /**
  * The To-do sheet's data. Personal tasks are one JSON file per user in userData and never leave the Mac.
@@ -249,13 +250,14 @@ export function createTodos(dir: string, opts: { remote: string; user: () => Tas
     if (input.status !== undefined && !STATUSES.includes(input.status)) throw Error('Invalid status')
     if (input.assignee !== undefined && !validAssignee(input.assignee)) throw Error('Invalid assignee')
     if (input.order !== undefined && !Number.isFinite(input.order)) throw Error('Invalid order')
+    if (input.tags !== undefined && (!Array.isArray(input.tags) || input.tags.length > MAX_TAGS * 2 || !input.tags.every(tag => normalizeTag(tag)))) throw Error('Invalid tags: words of letters, digits, - and _, up to 32 characters each.')
     if (input.list !== undefined && !validId(input.list)) throw Error('Invalid list')
     const r = input.request
     if (r !== undefined && (!r || typeof r !== 'object' || !['ilai', 'livio'].includes(r.from) || !['pending', 'accepted', 'declined'].includes(r.status) || (r.reply !== undefined && (typeof r.reply !== 'string' || r.reply.length > 2000)))) throw Error('Invalid request')
   }
   /** The fields of a task in the order the files have them; `order` only when it is set. */
-  const clean = ({ id, title, notes, images, status, assignee, product, order, list, request, createdAt, createdBy, updatedAt, updatedBy, updatedVia }: Task): Task =>
-    ({ id, title, notes, ...(images?.length ? { images } : {}), status, assignee, product, ...(request ? { request } : {}), ...(order === undefined ? {} : { order }), ...(list && list !== DEFAULT_LIST ? { list } : {}), createdAt, createdBy, updatedAt, updatedBy, ...(updatedVia === 'ai' ? { updatedVia } : {}) })
+  const clean = ({ id, title, notes, images, status, assignee, product, tags, order, list, request, createdAt, createdBy, updatedAt, updatedBy, updatedVia }: Task): Task =>
+    ({ id, title, notes, ...(images?.length ? { images } : {}), status, assignee, product, ...(normalizeTags(tags).length ? { tags: normalizeTags(tags) } : {}), ...(request ? { request } : {}), ...(order === undefined ? {} : { order }), ...(list && list !== DEFAULT_LIST ? { list } : {}), createdAt, createdBy, updatedAt, updatedBy, ...(updatedVia === 'ai' ? { updatedVia } : {}) })
   /** `via`: 'ai' when an agent in a tab made the change (`terminai todo`), so both people can tell it from their own. */
   function build(input: TaskInput, old: Task | undefined, user: string, via?: 'ai'): Task {
     const now = romeIso()
@@ -269,6 +271,7 @@ export function createTodos(dir: string, opts: { remote: string; user: () => Tas
       status: input.status ?? old?.status ?? 'open',
       assignee: input.assignee === undefined ? old?.assignee ?? null : input.assignee,
       product: input.product?.trim() ?? old?.product ?? '',
+      tags: input.tags === undefined ? old?.tags : normalizeTags(input.tags),
       order: input.order ?? old?.order,
       list: input.list ?? old?.list,
       request: input.request ?? old?.request,
@@ -418,7 +421,10 @@ export function createTodos(dir: string, opts: { remote: string; user: () => Tas
     for (const task of remote.tasks) {
       if (!validId(task?.id)) continue
       ids.add(task.id)
-      const file = join(tasksDir(), `${task.id}.json`), next = JSON.stringify(task, null, 2) + '\n'
+      // `topics` is the server's reading of tags + hashtags; the files keep only what the task carries.
+      const { topics: _topics, ...kept } = task as Task & { topics?: unknown }
+      if (Array.isArray(kept.tags) && !kept.tags.length) delete kept.tags
+      const file = join(tasksDir(), `${task.id}.json`), next = JSON.stringify(kept, null, 2) + '\n'
       if (!existsSync(file) || readFileSync(file, 'utf8') !== next) writeFileSync(file, next, 'utf8')
     }
     for (const name of readdirSync(tasksDir())) if (name.endsWith('.json') && !ids.has(name.slice(0, -5))) rmSync(join(tasksDir(), name), { force: true })
@@ -744,6 +750,43 @@ export function createTodos(dir: string, opts: { remote: string; user: () => Tas
     },
 
     /**
+     * `terminai todo tag <task> +seo -onboarding` from a tab: adds (+seo or seo) and removes (-seo) topics of any task,
+     * shared or private; `=seo,ads` sets the whole list, `=` clears it. Hashtags in the title and notes stay as they are.
+     */
+    async retag(query: unknown, changes: unknown): Promise<{ scope: TaskScope; task: Task }> {
+      if (typeof query !== 'string' || !query.trim()) throw Error('Which task? Give its id or title.')
+      if (!Array.isArray(changes) || !changes.length || !changes.every(c => typeof c === 'string')) throw Error('usage: terminai todo tag <task id or title> +seo -onboarding (or =seo,ads to set them all)')
+      who()
+      const all = list(), q = query.trim(), lower = q.toLowerCase()
+      const tasks = [...all.shared.map(task => ({ scope: 'shared' as TaskScope, task })), ...all.personal.map(task => ({ scope: 'personal' as TaskScope, task }))]
+      let found: typeof tasks = []
+      for (const test of [(t: Task) => t.id === q, (t: Task) => t.title.toLowerCase() === lower, (t: Task) => t.title.toLowerCase().includes(lower)]) {
+        found = tasks.filter(({ task }) => test(task))
+        if (found.length > 1 && found.some(({ task }) => task.status !== 'done')) found = found.filter(({ task }) => task.status !== 'done')
+        if (found.length) break
+      }
+      if (!found.length) throw Error(`No task matches “${q}”: see terminai todo --open.`)
+      if (found.length > 1) throw Error(`“${q}” matches ${found.length} tasks: ${found.slice(0, 5).map(({ task }) => `${task.title} (${task.id})`).join('; ')}. Give the id.`)
+      const [{ scope, task }] = found
+      let tags = [...(task.tags ?? [])]
+      for (const change of changes as string[]) {
+        const op = change.trim()
+        if (op.startsWith('=')) { tags = op.slice(1).split(/[\s,]+/).filter(Boolean).map(t => { const n = normalizeTag(t); if (!n) throw Error(`Invalid tag “${t}”: letters, digits, - and _ only, up to 32 characters.`); return n }); continue }
+        for (const word of op.split(',').filter(Boolean)) {
+          const remove = word.startsWith('-'), tag = normalizeTag(word.replace(/^[+-]/, ''))
+          if (!tag) throw Error(`Invalid tag “${word}”: letters, digits, - and _ only, up to 32 characters.`)
+          tags = remove ? tags.filter(t => t !== tag) : [...tags.filter(t => t !== tag), tag]
+        }
+      }
+      tags = normalizeTags(tags)
+      if (tags.length > MAX_TAGS) throw Error(`At most ${MAX_TAGS} tags on a task.`)
+      if (JSON.stringify(tags) === JSON.stringify(task.tags ?? [])) return { scope, task }
+      const value = await saveMany(scope, [{ id: task.id, tags }], 'ai')
+      if (scope === 'personal') opts.changed()
+      return { scope, task: value[scope].find(t => t.id === task.id) ?? task }
+    },
+
+    /**
      * `terminai todo add <title> --to <page>` from a tab: a new task at the end of a shared column or of a private
      * list. There is no default page: a task in the wrong place is worse than a question.
      */
@@ -770,7 +813,7 @@ export function createTodos(dir: string, opts: { remote: string; user: () => Tas
       const value = await saveMany('shared', [{ id: task.id, request, ...(accept && task.status === 'open' ? { status: 'doing' as const } : {}) }], via)
       return value.shared.find(t => t.id === task.id)!
     },
-    async addTo(to: unknown, title: unknown, notes?: unknown): Promise<{ scope: TaskScope; page: string; task: Task }> {
+    async addTo(to: unknown, title: unknown, notes?: unknown, tags?: unknown): Promise<{ scope: TaskScope; page: string; task: Task }> {
       const user = who(), where = typeof to === 'string' ? to.trim().toLowerCase() : ''
       const columns: Record<string, Task['assignee']> = { matteo: 'livio', livio: 'livio', ilai: 'ilai', together: 'both', both: 'both', unassigned: null }
       // Each member's column by their first name (or whole name); a first name two members share takes the whole name.
@@ -778,10 +821,13 @@ export function createTodos(dir: string, opts: { remote: string; user: () => Tas
       for (const m of members) for (const name of [m.name.trim().toLowerCase(), firstName(m.name).toLowerCase()]) if (!(name in columns) && !taken(name)) columns[name] = m.key as Task['assignee']
       if (!where) throw Error(`Where? --to ${Object.keys(columns).filter(k => k !== 'livio' && k !== 'both' && !members.some(m => m.name.trim().toLowerCase() === k && firstName(m.name).toLowerCase() !== k)).join(', ')} or the name of a private list.`)
       if (typeof title !== 'string' || (notes !== undefined && typeof notes !== 'string')) throw Error('Invalid task')
+      // --tags seo,onboarding (or "#seo #onboarding"): each one checked, so a typo is an error and not a silently missing topic.
+      const words = typeof tags === 'string' ? tags.split(/[\s,]+/).filter(Boolean) : []
+      if (tags !== undefined && (typeof tags !== 'string' || words.some(t => !normalizeTag(t)))) throw Error('Invalid --tags: words of letters, digits, - and _, e.g. --tags seo,onboarding')
       const shared = where in columns, target = shared ? null : pageNamed(user, to)
       const scope: TaskScope = shared ? 'shared' : 'personal', assignee = shared ? columns[where] : null
       const known = new Set(list()[scope].map(task => task.id))
-      const value = await saveMany(scope, [{ title, ...(notes ? { notes } : {}), assignee, ...(target ? { list: target.id } : {}) }], 'ai')
+      const value = await saveMany(scope, [{ title, ...(notes ? { notes } : {}), ...(words.length ? { tags: normalizeTags(words) } : {}), assignee, ...(target ? { list: target.id } : {}) }], 'ai')
       if (scope === 'personal') opts.changed()
       const task = value[scope].find(t => !known.has(t.id) && t.title === title.trim())
       if (!task) throw Error('The task was not saved.')
@@ -839,7 +885,7 @@ export function createTodos(dir: string, opts: { remote: string; user: () => Tas
       for (const task of tasks) {
         if (!task || typeof task !== 'object' || !validId(task.id) || !STATUSES.includes(task.status) || task.assignee === undefined) throw Error('Invalid task')
         if (!(['title', 'notes', 'product', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'] as const).every(field => typeof task[field] === 'string')) throw Error('Invalid task')
-        check({ title: task.title, notes: task.notes, status: task.status, assignee: task.assignee, product: task.product, order: task.order })
+        check({ title: task.title, notes: task.notes, status: task.status, assignee: task.assignee, product: task.product, order: task.order, ...(task.tags === undefined ? {} : { tags: task.tags }) })
         if (task.images !== undefined && !(Array.isArray(task.images) && task.images.length <= MAX_IMAGES && task.images.every(validImage))) throw Error('Invalid task')
         if (task.list !== undefined && !validId(task.list)) throw Error('Invalid task')
       }

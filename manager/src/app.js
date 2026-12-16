@@ -2,6 +2,7 @@ import { randomUUID, randomInt } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { transaction } from './db.js';
 import { catalog } from './catalog.js';
+import { normalizeTags, topicsOf } from './topics.js';
 import { ROLES, CLASSIFICATIONS, HttpError, requireThat, opaqueToken, digest, safeEqual, email, text, enumValue, uuid, hashPassword, verifyPassword, isAdmin, canReadConversation, canWriteConversation, sharedWithUser, catalogAllowed } from './security.js';
 
 const unsafe = method => !['GET', 'HEAD', 'OPTIONS'].includes(method);
@@ -1254,7 +1255,8 @@ export function createApp(pool, config) {
           const people=await taskPeople(), column=people.filter(p=>!p.key.startsWith('u:'));
           const {rows}=await db.query('SELECT id,data,updated_at,deleted_at,changed_by FROM manager_tasks WHERE company_id=$1 ORDER BY updated_at LIMIT 5000',[companyId]);
           // `column`: this person's partner column or null (what `me` meant before members had keys; older apps and the iPhone read it).
-          return { tasks:rows.filter(r=>!r.deleted_at&&sees(r.data.product)).map(r=>r.data), deleted:rows.filter(r=>r.deleted_at).map(r=>({id:r.id,deletedAt:r.deleted_at,by:people.find(p=>p.id===r.changed_by)?.key??null})),
+          // `topics`: worked out on each read (its `tags`, then the #hashtags of its title and notes), never stored.
+          return { tasks:rows.filter(r=>!r.deleted_at&&sees(r.data.product)).map(r=>({...r.data,tags:normalizeTags(r.data.tags),topics:topicsOf(r.data)})), deleted:rows.filter(r=>r.deleted_at).map(r=>({id:r.id,deletedAt:r.deleted_at,by:people.find(p=>p.id===r.changed_by)?.key??null})),
             people:Object.fromEntries(column.map(p=>[p.key,{id:p.id,name:p.name}])), me:people.find(p=>p.id===user.id)?.key??`u:${user.id}`,
             column:column.find(p=>p.id===user.id)?.key??null, members:people.map(p=>({key:p.key,name:p.name,products:p.products})) };
         }
@@ -1281,6 +1283,8 @@ export function createApp(pool, config) {
           if(input.assignee!==undefined)fields.assignee=input.assignee;
           if(input.product!==undefined)fields.product=input.product??'';
           if(input.order!==undefined){requireThat(Number.isFinite(input.order),400,'Invalid order.');fields.order=input.order;}
+          // Topics (#seo, #onboarding): sent as a list, the whole list replaces the old one; [] clears it.
+          if(input.tags!==undefined){try{fields.tags=normalizeTags(input.tags,true);}catch(e){throw new HttpError(400,e.message);}}
           let id, had=null;
           if(patchMatch){
             id=patchMatch[1];
@@ -1303,7 +1307,8 @@ export function createApp(pool, config) {
           requireThat([null,'ilai','livio','both'].includes(task.assignee??null)||people.some(p=>p.key===task.assignee&&p.key.startsWith('u:')),400,'Invalid column.');
           requireThat(sees(task.product),403,'You have no access to that product.');
           requireThat(JSON.stringify(task).length<=60000,413,'That task is too long.');
-          const data={...task,assignee:task.assignee??null,updatedAt:now,updatedBy:myKey};
+          const data={...task,assignee:task.assignee??null,tags:normalizeTags(task.tags),updatedAt:now,updatedBy:myKey};
+          delete data.topics;
           if(user.bot_id)data.via=`bot:${user.bot_name}`;else delete data.via;
           await db.query(`INSERT INTO manager_tasks(company_id,id,data,changed_by) VALUES($1,$2,$3,$4)
             ON CONFLICT (company_id,id) DO UPDATE SET data=$3,updated_at=now(),deleted_at=NULL,changed_by=$4`,[companyId,id,data,user.id]);
@@ -1328,7 +1333,10 @@ export function createApp(pool, config) {
           requireThat(JSON.stringify(task).length<=60000,413,'That task is too long.');
           // A Mac copying its repo keeps the time the task really changed; an edit made here (phone, web) is now.
           const data={...task,assignee:task.assignee??null,updatedAt:typeof task.updatedAt==='string'&&!Number.isNaN(Date.parse(task.updatedAt))?task.updatedAt:new Date().toISOString()};
-          // A member signs their own edits; the partners' Macs copy tasks signed by whoever made them, so theirs are kept as sent.
+          // Tags as the rules have them (a bad one is dropped, so a Mac's sync never stops on it); topics are worked out on read.
+          // A task sent without the field (the iPhone app, a TerminAI before topics) keeps the tags it had; [] clears them.
+          if(task.tags!==undefined)data.tags=normalizeTags(task.tags);else if(had&&!had.deleted_at&&Array.isArray(had.data?.tags))data.tags=normalizeTags(had.data.tags);
+          delete data.topics;          // A member signs their own edits; the partners' Macs copy tasks signed by whoever made them, so theirs are kept as sent.
           if(mine?.key.startsWith('u:')){data.updatedBy=mine.key;data.createdBy=had?.data?.createdBy??mine.key;}
           // A bot's change is marked as the bot's, so both people's Activity shows who did it.
           if(user.bot_id)data.via=`bot:${user.bot_name}`;else delete data.via;

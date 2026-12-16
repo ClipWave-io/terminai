@@ -511,3 +511,18 @@ test('a request: in the other one\'s column, pending, notified there; accepted w
   assert.ok(seen.ilai.some(c=>c.answered?.some(x=>x.id===req.id)),'Ilai is told');
  }finally{fs.rmSync(t.root,{recursive:true,force:true})}
 });
+
+test('topics: tags are cleaned, kept in the shared file, and changed by terminai todo tag and add --tags',async()=>{
+ const t=setup();try{
+  const app=t.app('livio');
+  await assert.rejects(app.save('shared',{title:'x',tags:['has space']}),/Invalid tags/);
+  let list=await app.save('shared',{title:'Landing #SEO',assignee:'livio',tags:['#Ads','ads','growth']});
+  const task=list.shared[0];assert.deepEqual(task.tags,['ads','growth']);assert.deepEqual(t.show(task.id).tags,['ads','growth'],'the shared file carries them');
+  let r=await app.retag(task.id,['+seo','-ads']);assert.deepEqual(r.task.tags,['growth','seo']);assert.equal(r.task.updatedVia,'ai');
+  r=await app.retag('Landing',['=onboarding,ads']);assert.deepEqual(r.task.tags,['onboarding','ads']);
+  await assert.rejects(app.retag(task.id,['+bad tag']),/Invalid tag/);
+  r=await app.retag(task.id,['=']);assert.equal(r.task.tags,undefined,'cleared: no field');assert.equal('tags' in t.show(task.id),false);
+  const added=await app.addTo('unassigned','Write docs',undefined,'docs, #Onboarding');assert.deepEqual(added.task.tags,['docs','onboarding']);
+  await assert.rejects(app.addTo('unassigned','x',undefined,'bad!'),/Invalid --tags/);
+ }finally{fs.rmSync(t.root,{recursive:true,force:true})}
+});
