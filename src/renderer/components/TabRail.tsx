@@ -126,7 +126,7 @@ export function TabRail({
   const toggleRevealed = (key: string) => setRevealed((prev) => { const next = new Set(prev); if (next.has(key)) next.delete(key); else next.add(key); return next })
   // A search finds hidden sessions too, and a hidden session stopped on a question
   // comes back while it waits: hiding it must not hide that it needs an answer.
-  const shown = (tab: TabInfo, key: string) => !tab.hidden || tab.status === 'question' || !!filter || revealed.has(key)
+  const shown = (tab: TabInfo, key: string) => !tab.hidden || tab.status === 'question' || !!filter || revealed.has(key) || revealed.has(ALL)
   // Several rows picked with ⌘-click (or ⇧-click for a range): right-click › Colour colours them all at once.
   const [picked, setPicked] = useState<Set<string>>(() => new Set())
   const anchor = useRef<string | null>(null)
@@ -296,7 +296,8 @@ export function TabRail({
       {filterOpen && <input className="rail-filter no-drag" aria-label="Filter sessions" autoFocus value={filter} onChange={e=>onFilter(e.target.value)} onFocus={e=>e.target.select()} onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape')onFilterClose();if(e.key==='Enter'){const first=tabs.find(matches);if(first)onSelect(first.id);onFilterClose()}}} placeholder="Find session or folder…"/>}
       <div className="rail-scroll">
         {grouped
-          ? groups.map((g) => (
+          // 17/12: a folder whose sessions are all hidden is hidden too; the footer below shows them all again.
+          ? groups.filter((g) => g.tabs.length > 0).map((g) => (
               <div key={g.key} className={['rail-group', dragGroup === g.key ? 'dragging' : '', overGroup === g.key && (dragGroup ?? dragKey.current) !== null && (dragGroup ?? dragKey.current) !== g.key ? 'dropping' : ''].filter(Boolean).join(' ')}>
                 {/* Only another folder lands on a header, never a single session. */}
                 <div className="rail-group-head" title={recent ? g.key : `${g.key}\nDrag to move this folder`} draggable={!recent} onDragStart={e=>{e.stopPropagation();e.dataTransfer.effectAllowed='move';e.dataTransfer.setData(GROUP_MIME,g.key);setDragGroup(g.key)}} onDragOver={e=>{if(!e.dataTransfer.types.includes(GROUP_MIME)&&dragKey.current===null)return;e.preventDefault();e.dataTransfer.dropEffect='move';setOverGroup(g.key)}} onDrop={e=>{if(!e.dataTransfer.types.includes(GROUP_MIME)&&dragKey.current===null)return;e.preventDefault();e.stopPropagation();const from=e.dataTransfer.getData(GROUP_MIME)||dragGroup||dragKey.current;if(from&&from!==g.key)onReorderGroups(from,g.key);clearDrag()}} onDragEnd={clearDrag}>
@@ -307,7 +308,7 @@ export function TabRail({
               </div>
             ))
           : order.map(({ tab, i }) => matches(tab) && shown(tab, ALL) ? row(tab, i) : null)}
-        {!grouped && hiddenCount > 0 && !filter && <div className="rail-hidden-footer">{hiddenToggle(ALL, hiddenCount)}</div>}
+        {(grouped ? groups.some((g) => !g.tabs.length) || revealed.has(ALL) : hiddenCount > 0) && !filter && <div className="rail-hidden-footer">{hiddenToggle(ALL, hiddenCount)}</div>}
       </div>
 
       <div className="rail-actions">
