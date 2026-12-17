@@ -869,6 +869,9 @@ function registerIpc(): void {
   appIpc.handle('browser:command', (_event, command: string) => browser?.command(command))
   appIpc.handle('browser:layout', (_event, bounds) => browser?.layout(bounds))
   appIpc.handle('chromium:status', () => chromium?.current())
+  appIpc.handle('chromium:pages', () => chromium?.pages() ?? [])
+  appIpc.handle('chromium:showPage', (_event, id: unknown) => chromium?.showPage(id))
+  appIpc.handle('chromium:closePage', (_event, id: unknown) => chromium?.closePage(id))
   appIpc.handle('chromium:open', (_event, url: unknown) => chromium?.open(typeof url === 'string' && url ? url : undefined))
   // TerminAI Browser inside the browser pane: where the pane is, and Pop out / back in.
   appIpc.handle('chromium:pane', (_event, r: unknown) => {

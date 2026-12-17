@@ -174,6 +174,23 @@ export function App(): JSX.Element {
     if (browserOnly) setShowTerminal(true)
     setCompactPane(browserOnly ? 'terminal' : 'browser')
   }
+  // 17/12: every page of TerminAI Browser, also while it runs hidden: counted on the Browser button; with more than one,
+  // the button opens a list to bring any of them into the pane (or close it).
+  const [browserPages, setBrowserPages] = useState<{ id: string; title: string; url: string }[]>([])
+  const [pagesMenu, setPagesMenu] = useState(false)
+  useEffect(() => {
+    let stop = false
+    const look = () => void window.term.browser.fullPages().then(p => { if (!stop) setBrowserPages(p) }).catch(() => {})
+    look(); const t = window.setInterval(look, 5000)
+    return () => { stop = true; window.clearInterval(t) }
+  }, [])
+  useEffect(() => {
+    if (!pagesMenu) return
+    const off = (e: MouseEvent) => { if (!(e.target as Element)?.closest?.('.tb-browser')) setPagesMenu(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setPagesMenu(false) }
+    window.addEventListener('mousedown', off); window.addEventListener('keydown', esc)
+    return () => { window.removeEventListener('mousedown', off); window.removeEventListener('keydown', esc) }
+  }, [pagesMenu])
   const toggleBrowser = () => {
     // The browser is TerminAI Browser (our Chromium, with extensions and logins); the old built-in one only with the beta setting.
     if (fullInPane || fullOpening) setFullClosed(browserVisible)
@@ -219,6 +236,22 @@ export function App(): JSX.Element {
   const renderTool = (id: string, side: 'left' | 'right'): React.ReactNode => {
     if (prefs.hiddenToolbarItems.includes(id)) return null
     const drag = toolDrag(id, side)
+    if (id === 'browser' && browserPages.length) {
+      const n = browserPages.length
+      const show = (pageId: string) => { setPagesMenu(false); void window.term.browser.fullShowPage(pageId).then(() => { if (!browserVisible) toggleBrowser() }) }
+      return <div key={id} className="tb-browser">
+        <button className="btn icon no-drag tb-browser-btn" {...drag} aria-label={`Browser, ${n} ${n === 1 ? 'page' : 'pages'} open`} aria-pressed={browserVisible} aria-haspopup={n > 1 ? 'menu' : undefined}
+          title={`TerminAI Browser · ${n} ${n === 1 ? 'page' : 'pages'} open${browserVisible ? '' : ' (hidden)'} · ${n > 1 ? 'click to choose one' : 'click to show/hide'}`}
+          onClick={() => n > 1 ? setPagesMenu(v => !v) : toggleBrowser()}><PaneIcon kind="browser" /><span className="nc-count">{n}</span></button>
+        {pagesMenu && <div className={`tb-pages ${side === 'right' ? 'from-right' : ''}`} role="menu" aria-label="TerminAI Browser pages">
+          <button role="menuitem" className="tb-pages-toggle" onClick={() => { setPagesMenu(false); toggleBrowser() }}>{browserVisible ? 'Hide the browser' : 'Show the browser'}</button>
+          {browserPages.map(p => <div key={p.id} className="tb-page">
+            <button role="menuitem" onClick={() => show(p.id)} title={p.url}><strong>{p.title}</strong><small>{(() => { try { return new URL(p.url).host } catch { return p.url } })()}</small></button>
+            <button className="tb-page-x" aria-label={`Close ${p.title}`} title="Close this page" onClick={() => void window.term.browser.fullClosePage(p.id).then(() => setBrowserPages(list => list.filter(x => x.id !== p.id)))}>×</button>
+          </div>)}
+        </div>}
+      </div>
+    }
     if (id === 'terminal' || id === 'browser' || id === 'files') {
       const pane = id as WorkspacePane
       return <button key={id} className="btn icon no-drag" {...drag}

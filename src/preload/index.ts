@@ -89,6 +89,10 @@ const api = {
     /** TerminAI Browser: our Chromium beside the window, for Chrome extensions (Claude in Chrome, password managers). */
     openFull: (url?: string): Promise<any> => ipcRenderer.invoke('chromium:open', url),
     fullStatus: (): Promise<any> => ipcRenderer.invoke('chromium:status'),
+    /** Every page open in TerminAI Browser (also hidden), one brought to the front, one closed. */
+    fullPages: (): Promise<{ id: string; title: string; url: string }[]> => ipcRenderer.invoke('chromium:pages'),
+    fullShowPage: (id: string): Promise<void> => ipcRenderer.invoke('chromium:showPage', id),
+    fullClosePage: (id: string): Promise<void> => ipcRenderer.invoke('chromium:closePage', id),
     /** Where TerminAI Browser shows inside the window (the browser pane), or null; and Pop out (false) / back in (true). */
     fullPane: (rect: {x: number; y: number; width: number; height: number; visible: boolean} | null): Promise<void> => ipcRenderer.invoke('chromium:pane', rect),
     fullInPane: (on: boolean): Promise<void> => ipcRenderer.invoke('chromium:inPane', on),

@@ -75,7 +75,8 @@ export function createChromium(window: () => BrowserWindow | null, prefs: () => 
     const w = window(); if (w && !w.isDestroyed()) w.webContents.send('chromium:status', { ...status, reveal })
   }
   const installed = () => { try { return JSON.parse(readFileSync(marker, 'utf8')).sha256 === BROWSER.sha256 && existsSync(binary) } catch { return false } }
-  const endpoint = `http://127.0.0.1:${BROWSER.port}`
+  // UI tests point it at a fake browser (TERMINAI_TEST_BROWSER_PORT), never at the person's own.
+  const endpoint = `http://127.0.0.1:${(process.env.TERMINAI_TEST_BUILD && Number(process.env.TERMINAI_TEST_BROWSER_PORT)) || BROWSER.port}`
   const alive = async () => {
     try {
       const r = await fetch(`${endpoint}/json/version`, { signal: AbortSignal.timeout(800) })
@@ -336,7 +337,18 @@ export function createChromium(window: () => BrowserWindow | null, prefs: () => 
     if (Date.now() - lastUse > mins * 60_000) await quit()
   })(), 60_000).unref?.()
 
-  return { open, install, current, registerMcp, setPane, setInPane, importChrome, chromeProfiles, prewarm, profileChanged, quit, status: () => status }
+  // 17/12: every page open in TerminAI Browser, also while it is hidden, so the toolbar can count them and show any one.
+  type Page = { id: string; title: string; url: string }
+  async function pages(): Promise<Page[]> {
+    if (!await alive()) return []
+    const list = await fetch(`${endpoint}/json/list`).then(r => r.json() as Promise<{ id: string; type: string; url: string; title: string }[]>).catch(() => [])
+    return list.filter(t => t.type === 'page' && !t.url.startsWith('chrome-extension://') && !t.url.startsWith('devtools://')).map(t => ({ id: t.id, title: t.title || t.url, url: t.url }))
+  }
+  const safeId = (id: unknown) => typeof id === 'string' && /^[A-Za-z0-9]{8,64}$/.test(id) ? id : null
+  async function showPage(id: unknown) { const t = safeId(id); if (t) await fetch(`${endpoint}/json/activate/${t}`).catch(() => {}) }
+  async function closePage(id: unknown) { const t = safeId(id); if (t) await fetch(`${endpoint}/json/close/${t}`).catch(() => {}) }
+
+  return { pages, showPage, closePage, open, install, current, registerMcp, setPane, setInPane, importChrome, chromeProfiles, prewarm, profileChanged, quit, status: () => status }
 }
 
 const FIT_MANIFEST = '{"manifest_version":3,"name":"TerminAI fit to pane","version":"1.0","description":"Zooms pages out while TerminAI Browser sits in a narrow pane, so whole pages fit.","background":{"service_worker":"fit.js"}}'
