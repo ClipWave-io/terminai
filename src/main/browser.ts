@@ -26,7 +26,14 @@ export function createBrowserPane(win: BrowserWindow) {
   const active=()=>tabs.find(t=>t.id===activeId)
   const state=():BrowserState=>{const t=active(),c=t?views.get(t.id)?.webContents:undefined;return {url:t?.url||'',title:t?.title||'',loading:c?.isLoading()||false,canGoBack:c?.navigationHistory.canGoBack()||false,canGoForward:c?.navigationHistory.canGoForward()||false,error,tabs:tabs.filter(t=>t.owner===owner).map(t=>({...t})),profiles,activeId,profileId,owner}}
   const publish=()=>{if(!win.isDestroyed())win.webContents.send('browser:state',state())}
-  const applyBounds=()=>{for(const [id,view]of views){view.setBounds({x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height});view.setVisible(id===activeId&&bounds.visible&&bounds.width>0&&bounds.height>0)}}
+  // 17/12: a page nobody can see makes no sound: hidden views are muted and their videos paused, and a tab's page only
+  // loads once its pane is shown (switching chats used to start a hidden YouTube video in the background).
+  const loaded=new Set<string>()
+  const applyBounds=()=>{for(const [id,view]of views){const on=id===activeId&&bounds.visible&&bounds.width>0&&bounds.height>0,c=view.webContents
+    view.setBounds({x:bounds.x,y:bounds.y,width:bounds.width,height:bounds.height});view.setVisible(on)
+    if(c.isDestroyed())continue
+    if(on&&!loaded.has(id)){const t=tabs.find(x=>x.id===id);loaded.add(id);if(t?.url)void c.loadURL(t.url).catch(()=>{})}
+    c.setAudioMuted(!on);if(!on&&loaded.has(id))void c.executeJavaScript("document.querySelectorAll('video,audio').forEach(m=>{try{m.pause()}catch{}})",true).catch(()=>{})}}
   const ensureView=(tab:BrowserTab,load=true):WebContentsView=>{
     const existing=views.get(tab.id);if(existing)return existing
     const isolated=session.fromPartition(partition(tab.profileId))
@@ -44,9 +51,10 @@ export function createBrowserPane(win: BrowserWindow) {
     c.on('did-start-loading',publish);c.on('did-stop-loading',sync);c.on('did-navigate',sync);c.on('did-navigate-in-page',sync);c.on('page-title-updated',sync)
     c.on('did-fail-load',(_e,code,description,_url,main)=>{if(main&&code!==-3){error=description;publish()}})
     c.on('render-process-gone',()=>{error='The page stopped responding. Reload to try again.';publish()})
-    if(load&&tab.url)void c.loadURL(tab.url).catch(()=>{});return view
+    c.setAudioMuted(true)
+    if(load&&tab.url){loaded.add(tab.id);void c.loadURL(tab.url).catch(()=>{})}return view
   }
-  const select=(id:string)=>{const t=tabs.find(t=>t.id===id&&t.owner===owner);if(!t)throw Error('Browser tab not found in this session.');activeId=id;profileId=t.profileId;selected[owner]=id;ensureView(t);applyBounds();persist();publish();return state()}
+  const select=(id:string)=>{const t=tabs.find(t=>t.id===id&&t.owner===owner);if(!t)throw Error('Browser tab not found in this session.');activeId=id;profileId=t.profileId;selected[owner]=id;ensureView(t,false);applyBounds();persist();publish();return state()}
   const newTab=(input:{url?:string;profileId?:string;group?:string;owner?:string}={},foreground=true)=>{
     if(tabs.length>=100)throw Error('Close a tab before opening another (100 tab limit).')
     const pid=input.profileId||profileId;if(!profiles.some(p=>p.id===pid))throw Error('Profile not found.')
@@ -54,7 +62,7 @@ export function createBrowserPane(win: BrowserWindow) {
     if(foreground&&tab.owner===owner)select(tab.id);else{ensureView(tab);persist();publish()};return {...tab}
   }
   const selectSession=(key:string)=>{if(typeof key!=='string'||key.length>120)throw Error('Invalid session.');owner=key;activeId='';const t=tabs.find(t=>t.id===selected[owner]&&t.owner===owner)||tabs.find(t=>t.owner===owner);if(t)return select(t.id);applyBounds();publish();return state()}
-  const navigate=async(input:unknown,id=activeId)=>{try{const url=browserUrl(input);let tab=tabs.find(t=>t.id===id);if(!tab){const created=newTab();tab=tabs.find(t=>t.id===created.id)!;}error='';tab.url=url;await ensureView(tab,false).webContents.loadURL(url);persist()}catch(e){error=e instanceof Error?e.message:'Unable to load page.'}publish()}
+  const navigate=async(input:unknown,id=activeId)=>{try{const url=browserUrl(input);let tab=tabs.find(t=>t.id===id);if(!tab){const created=newTab();tab=tabs.find(t=>t.id===created.id)!;}error='';tab.url=url;loaded.add(tab.id);await ensureView(tab,false).webContents.loadURL(url);persist()}catch(e){error=e instanceof Error?e.message:'Unable to load page.'}publish()}
   const action=async(type:string,input:any={})=>{
     if(type==='session')return selectSession(input.owner)
     if(type==='new')return newTab({...input,owner})
