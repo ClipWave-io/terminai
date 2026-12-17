@@ -263,9 +263,14 @@ test('real PostgreSQL: open sign-up, private notes stay private, the team board 
   assert.deepEqual((await asBot(tagUrl,{method:'PUT',data:{task:{...withoutTags,title:'From an older app'}}})).body.task.tags,['ok'],'a PUT without the field keeps the tags');
   assert.equal(tagPut.status,200);assert.deepEqual(tagPut.body.task.tags,["ok"]);assert.equal(tagPut.body.task.topics,undefined);
   assert.equal((await asBot(`/api/companies/${alpha.id}/agent`,{method:'POST',data:{toUser:mo.body.user.id,content:'hi'}})).status,403,'a bot key never messages a person');
-  // Team files: a bot key lists and downloads them (read-only), never uploads.
+  // Team files: a bot key lists and downloads them; a full-scope key (the web To-do) also adds, moves and deletes them.
   assert.equal((await asBot(`/api/companies/${alpha.id}/files`)).status,200,'bot lists files');
-  assert.equal((await asBot(`/api/companies/${alpha.id}/files?name=x.txt`,{method:'POST',data:{}})).status,403,'bot cannot upload');
+  const botUp=q=>fetch(`http://127.0.0.1:${server.address().port}/api/companies/${alpha.id}/files?${q}`,{method:'POST',headers:{Authorization:`Bearer ${bot.key}`,'Content-Type':'application/octet-stream'},body:Buffer.from('hi')}).then(async r=>({status:r.status,body:await r.json()}));
+  const up=await botUp('name=x.txt&folder=Web');
+  assert.equal(up.status,200,'full bot uploads');assert.equal(up.body.file.folder,'Web');
+  assert.equal((await asBot(`/api/companies/${alpha.id}/files/${up.body.file.id}`,{method:'PATCH',data:{folder:'Moved'}})).body.file.folder,'Moved','full bot moves');
+  assert.equal((await asBot(`/api/companies/${alpha.id}/files/${up.body.file.id}/share`,{method:'POST'})).status,403,'never a share link');
+  assert.equal((await asBot(`/api/companies/${alpha.id}/files/${up.body.file.id}`,{method:'DELETE'})).status,200,'full bot deletes');
   assert.equal((await asBot('/api/auth/password',{method:'POST',data:{password:'xxxxxxxxxxxxxxxx'}})).status,403);
   // A bot key never becomes its maker's account: no sign-in hand-off, device approval, account or sessions.
   for(const [path,method] of [['/api/auth/handoff','POST'],['/api/auth/device/approve','POST'],['/api/me','GET'],['/api/auth/sessions','GET'],['/api/companies','POST']])
@@ -281,6 +286,7 @@ test('real PostgreSQL: open sign-up, private notes stay private, the team board 
   // Limits: read-only cannot message; reply-only answers only where it was asked (30 min); a list of conversations narrows all.
   const B=`/api/companies/${alpha.id}/bots/${bot.id}`;
   assert.equal((await request(B,{token:a.body.token,method:'PATCH',data:{scope:'read'}})).status,200);
+  assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/api/companies/${alpha.id}/files?name=y.txt`,{method:'POST',headers:{Authorization:`Bearer ${bot.key}`,'Content-Type':'application/octet-stream'},body:Buffer.from('hi')})).status,403,'a read-only bot cannot upload');
   assert.equal((await asBot(`/api/companies/${alpha.id}/agent`,{method:'POST',data:{to:tabB.id,content:'x'}})).status,403,'read-only');
   assert.equal((await asBot(`/api/companies/${alpha.id}/tasks`)).status,200,'read-only still reads the To-do');
   assert.equal((await asBot(`/api/companies/${alpha.id}/tasks`,{method:'POST',data:{title:'x'}})).status,403,'read-only never adds');

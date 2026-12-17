@@ -8,6 +8,7 @@ import { DEFAULT_LIST, isMemberKey, mentionsOf } from '../../shared/types'
 import { normalizeTags, topicsOf } from '../../shared/topics'
 import type { Prefs, Task, TaskActivity, TaskInput, TaskList, TaskListPage, TaskScope, TasksUser } from '../../shared/types'
 import { TodoHistory, when } from './TodoHistory'
+import { TeamFilesPanel } from './TeamChat'
 import './todos.css'
 
 type Assignee = Task['assignee']
@@ -114,7 +115,7 @@ export type TodoPrefs = { hiddenColumns: string[]; products: string[]; activityO
 type TodoPrefsPatch = Partial<Pick<Prefs, 'todoHiddenColumns' | 'todoProducts' | 'todoActivity' | 'todoActivitySeen'>>
 
 /** Tasks or Notes: which one the sheet opens on, for this run of the app. */
-let lastView: 'shared' | 'private' | 'notes' | 'log' = 'shared'
+let lastView: 'shared' | 'private' | 'notes' | 'log' | 'files' = 'shared'
 
 export function TodoSheet({ user, team = true, onUser, onClose, onSync, tabs, onTab, prefs, onPrefs, activity }: { user: TasksUser | ''; team?: boolean; onUser: (user: TasksUser) => void; onClose: () => void; onSync: () => void; tabs: TabRef[]; onTab: (id: string) => void
   prefs: TodoPrefs; onPrefs: (patch: TodoPrefsPatch) => void; activity: TaskActivity[] }): JSX.Element {
@@ -127,7 +128,7 @@ export function TodoSheet({ user, team = true, onUser, onClose, onSync, tabs, on
   const [noteFor, setNoteFor] = useState<string | null>(null)
   const [menu, setMenu] = useState<Menu | null>(null)
   // Without the shared page (anyone but Ilai and Matteo), tasks are the private lists.
-  const [view, setView] = useState<'shared' | 'private' | 'notes' | 'log'>(!team && lastView === 'shared' ? 'private' : lastView)
+  const [view, setView] = useState<'shared' | 'private' | 'notes' | 'log' | 'files'>(!team && lastView === 'shared' ? 'private' : lastView)
   const [sel, setSel] = useState<string[]>([])
   const [clip, setClip] = useState<Clip | null>(null)
   /** The tasks the delete question is about. */
@@ -136,7 +137,7 @@ export function TodoSheet({ user, team = true, onUser, onClose, onSync, tabs, on
   const [toast, setToast] = useState<{ text: string; undo?: () => void } | null>(null)
   const [page, setPage] = useState(lastPage)
   useEffect(() => { lastPage = page }, [page])
-  const lastTasks = useRef<'shared' | 'private'>(!team ? 'private' : lastView === 'notes' || lastView === 'log' ? 'shared' : lastView)
+  const lastTasks = useRef<'shared' | 'private'>(!team ? 'private' : lastView === 'notes' || lastView === 'log' || lastView === 'files' ? 'shared' : lastView)
   useEffect(() => { lastView = view; if (view === 'shared' || view === 'private') lastTasks.current = view }, [view])
   // A member's Mac learns from the server that it has the shared page: the sheet opened on the private lists goes to it, once.
   const joined = useRef(false)
@@ -531,7 +532,7 @@ export function TodoSheet({ user, team = true, onUser, onClose, onSync, tabs, on
   }
   keys.current = event => {
     // The shared notes are plain text fields: their keys are their own.
-    if (event.isComposing || menu || ask || askList || !user || view === 'notes' || view === 'log') return
+    if (event.isComposing || menu || ask || askList || !user || view === 'notes' || view === 'log' || view === 'files') return
     const el = document.activeElement instanceof HTMLElement ? document.activeElement : null
     // The "Make private" question under a row keeps its own keys.
     if (el?.closest('.todo-confirm')) return
@@ -585,7 +586,7 @@ export function TodoSheet({ user, team = true, onUser, onClose, onSync, tabs, on
               ...[...new Set([...products, ...notesProducts])].sort((a, b) => a.localeCompare(b)).map(p => ({ label: p, checked: notesProduct === p, run: () => setNotesProduct(p) }))])}>
             Shared<span className={`todo-drop-sub${notesProduct ? ' on' : ''}`}>{notesProduct || 'All products'}</span><Chevron /></button>
         </div>}
-        {user && view !== 'notes' && view !== 'log' && <div className="todo-filters">
+        {user && view !== 'notes' && view !== 'log' && view !== 'files' && <div className="todo-filters">
           <button className="todo-drop" aria-label={`Showing ${view === 'private' ? current.name : 'shared tasks'}`} title="Shared tasks or one of your private lists"
             onClick={event => pick(event, showItems(), 'show')}>
             {view === 'private' && shareOn && <Lock />}{view === 'private' ? current.name : 'Shared'}
@@ -599,9 +600,10 @@ export function TodoSheet({ user, team = true, onUser, onClose, onSync, tabs, on
           <button role="tab" aria-selected={view === 'shared' || view === 'private'} className={view === 'shared' || view === 'private' ? 'on' : ''} onClick={() => setView(lastTasks.current)}>Tasks</button>
           <button role="tab" aria-selected={view === 'notes'} className={view === 'notes' ? 'on' : ''} onClick={() => setView('notes')}>Notes</button>
           <button role="tab" aria-selected={view === 'log'} className={view === 'log' ? 'on' : ''} onClick={() => setView('log')}>Log</button>
+          <button role="tab" aria-selected={view === 'files'} className={view === 'files' ? 'on' : ''} onClick={() => setView('files')}>Files</button>
         </span>}
         <div className="todo-head-r">
-        {user && shareOn && view !== 'notes' && view !== 'log' && <div className="todo-status">
+        {user && shareOn && view !== 'notes' && view !== 'log' && view !== 'files' && <div className="todo-status">
           {view === 'shared' && unseen.length > 0 && <button className="todo-pill" title={`${unseen.length} changed by ${member ? 'the others' : NAME[other]}. Each changed task carries its mark; this clears them all`}
             onClick={() => void act(() => window.term.todos.markSeen(unseen))}>{unseen.length} new · Mark seen</button>}
           <button className={`todo-sync-state${sync?.error ? ' failed' : ''}`} title={sync?.error ? `${sync.error}\nClick to try again.` : 'Sync now'} aria-live="polite"
@@ -615,7 +617,7 @@ export function TodoSheet({ user, team = true, onUser, onClose, onSync, tabs, on
         {user && shareOn && !member && (() => {
           const fresh = activity.filter(a => a.by !== user && (!prefs.activitySeen || a.at > prefs.activitySeen)).length
           return <button className="todo-head-activity" aria-pressed={prefs.activityOpen} aria-label={fresh ? `Activity, ${fresh} new` : 'Activity'} title="Activity: every edit, yours and theirs (new ones also reach the bell in the top bar)"
-            onClick={() => { if (view === 'notes' || view === 'log') setView(lastTasks.current); onPrefs({ todoActivity: !prefs.activityOpen }) }}>Activity{fresh > 0 ? ` · ${fresh}` : ''}</button>
+            onClick={() => { if (view === 'notes' || view === 'log' || view === 'files') setView(lastTasks.current); onPrefs({ todoActivity: !prefs.activityOpen }) }}>Activity{fresh > 0 ? ` · ${fresh}` : ''}</button>
         })()}
         <button className="todo-icon todo-head-close" aria-label="Close To-do" title="Close  Esc" onClick={onClose}>
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg></button>
@@ -626,7 +628,7 @@ export function TodoSheet({ user, team = true, onUser, onClose, onSync, tabs, on
         <p>Who are you on this Mac?</p>
         <div className="todo-who" role="group" aria-label="You are">{(['livio', 'ilai'] as const).map(name => <button key={name} className="btn" onClick={() => onUser(name)}>{NAME[name]}</button>)}</div>
         <p className="todo-muted">Saved on this Mac. It signs every change you make. Shared tasks sync with the other one through the build-tasks repo; private ones stay here.</p>
-      </div> : view === 'notes' ? <article className="todo-note" aria-label="Shared notes"><SharedNotes onSync={onSync} product={notesProduct} onProducts={setNotesProducts} known={products} /></article> : view === 'log' ? <article className="todo-note" aria-label="Work log"><WorkLog user={user} team={shareOn} /></article> : <article className="todo-note" aria-label="BUILD">
+      </div> : view === 'notes' ? <article className="todo-note" aria-label="Shared notes"><SharedNotes onSync={onSync} product={notesProduct} onProducts={setNotesProducts} known={products} /></article> : view === 'log' ? <article className="todo-note" aria-label="Work log"><WorkLog user={user} team={shareOn} /></article> : view === 'files' ? <article className="todo-note todo-files" aria-label="Team files"><TeamFilesPanel onError={(t: string) => console.warn(t)} /></article> : <article className="todo-note" aria-label="BUILD">
         {error && <p className="todo-error" role="alert">{error}</p>}
         {shareOn && sync?.error && <p className="todo-error" role="alert">{data?.server ? `Shared page: ${sync.error}` : /Failed to connect|Could not resolve|timed out|unable to access/.test(sync.error)
           ? 'Can’t reach GitHub right now, so Matteo’s Mac gets your changes later. Your phone and the website still sync.' : `Shared sync: ${sync.error}`}</p>}

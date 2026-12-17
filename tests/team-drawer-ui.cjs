@@ -32,7 +32,9 @@ if(!process.versions.electron){
  })().catch(e=>{console.error(e);server.kill();process.exit(1)});
 }else{
  const {app}=require('electron'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'terminai-team-drawer-'));app.setPath('userData',dir);
- fs.writeFileSync(path.join(dir,'prefs.json'),JSON.stringify({seenWelcome:true,tabs:[],voice:{enabled:false},newTabAgent:'none'}));
+ fs.writeFileSync(path.join(dir,'prefs.json'),JSON.stringify({seenWelcome:true,tabs:[],voice:{enabled:false},newTabAgent:'none',tasksUser:'ilai'}));
+ // The To-do (where team Files live since 17/12) syncs with a throwaway repo, never the real one.
+ {const bare=path.join(dir,'tasks.git');cp.execFileSync('git',['init','-q','--bare','-b','main',bare]);process.env.TERMINAI_TASKS_REMOTE=`file://${bare}`}
  const delay=ms=>new Promise(r=>setTimeout(r,ms)),shots=process.env.TEAM_SHOTS;
  app.on('browser-window-created',(_e,win)=>{if(process.env.DEBUG)win.webContents.on('console-message',(_e,l,m)=>{if(l>=1)console.log('CONSOLE',m.slice(0,300))});win.webContents.once('did-finish-load',()=>{void(async()=>{
   await delay(1500);win.setSize(1300,860);const js=s=>win.webContents.executeJavaScript(s).catch(e=>{console.error("FAILED JS:",s.slice(0,160));throw e});
@@ -73,7 +75,12 @@ if(!process.versions.electron){
   {const t=await ptyText();assert.ok(t.includes('team-files')&&t.includes('screen.png')&&!t.includes('data:image'),'the picture arrives as its file path: '+t.slice(-200))}
   await js(`window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))`);await delay(200);
   assert.ok(await js(`!document.querySelector('.tc-viewer')`),'Escape closes it');
-  await js(`[...document.querySelectorAll('.tc-tabs button')].find(b=>b.textContent==='Files').click()`);
+  // Team Files moved from the chat to the To-do window's 4th tab (17/12).
+  assert.ok(await js(`![...document.querySelectorAll('.tc-tabs button')].some(b=>b.textContent==='Files')`),'no Files tab in the chat any more');
+  await js(`document.querySelector('.todo-button').click()`);
+  for(let i=0;i<30&&!await js(`[...document.querySelectorAll('.todo-seg button')].some(b=>b.textContent==='Files')`);i++)await delay(200);
+  assert.deepEqual(await js(`[...document.querySelectorAll('.todo-seg button')].map(b=>b.textContent)`),['Tasks','Notes','Log','Files'],'Files is the 4th tab');
+  await js(`[...document.querySelectorAll('.todo-seg button')].find(b=>b.textContent==='Files').click()`);
   for(let i=0;i<30&&!await js(`document.querySelectorAll('.tc-frow:not(.tc-folder)').length===3`);i++)await delay(200);
   assert.equal(await js(`document.querySelectorAll('.tc-frow:not(.tc-folder)').length`),3,'three files at the top');
   // Folders: Sales holds Universities, which holds the deck.
@@ -87,6 +94,7 @@ if(!process.versions.electron){
   await js(`document.querySelector('.tc-access-btn').click()`);await delay(200);
   await js(`[...document.querySelectorAll('.tc-access-pop .pp-seg button')].find(b=>b.textContent==='Products').click()`);await delay(300);
   await shot('2-files');
+  await js(`document.querySelector('.todo-button').click()`);await delay(300);
   await js(`[...document.querySelectorAll('.tc-tabs button')].find(b=>b.textContent==='People').click()`);
   for(let i=0;i<30&&!await js(`document.querySelectorAll('.pp-list li').length===3`);i++)await delay(200);
   assert.equal(await js(`document.querySelectorAll('.pp-list li').length`),3,'three people');

@@ -231,3 +231,6 @@
 .tc-search-list > button > span:not(.tc-search-hash):not(.pp-avatar) { flex: 1; }
 .tc-search-list > button > .pp-avatar { flex: none; }
 .tc-find, .tc-search-list { align-self: stretch; width: auto; }
+/* 17/12: team Files inside the To-do window (its Files tab). */
+.tc-embedded { display: flex; flex-direction: column; height: 100%; min-height: 360px; }
+.todo-files { display: flex; flex-direction: column; padding: 0; }

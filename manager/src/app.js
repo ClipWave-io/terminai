@@ -190,7 +190,7 @@ export function createApp(pool, config) {
       // A bot key (tbot_) reaches its own routes only: listing, reading and messaging shared sessions. Never sign-in
       // hand-offs, device approval, the account, sessions or passwords, which would turn it into its maker's account.
       if (/^Bearer tbot_/.test(req.headers.authorization || '') && !/^\/api\/companies\/[^/]+\/(conversations|conversations\/[0-9a-f-]{36}\/messages|agent|agent\/[0-9a-f-]{36}\/replies)$/.test(path)
-        && !(req.method === 'GET' && /^\/api\/companies\/[0-9a-f-]{36}\/files(\/[0-9a-f-]{36})?$/.test(path))
+        && !(['GET', 'POST', 'PATCH', 'DELETE'].includes(req.method) && /^\/api\/companies\/[0-9a-f-]{36}\/files(\/[0-9a-f-]{36})?$/.test(path))
         // The To-do: a bot key reads the shared page and adds or changes one task at a time; it never deletes one.
         && !(req.method === 'GET' && /^\/api\/companies\/[0-9a-f-]{36}\/tasks$/.test(path))
         && !(req.method === 'POST' && /^\/api\/companies\/[0-9a-f-]{36}\/tasks$/.test(path))
@@ -524,8 +524,10 @@ export function createApp(pool, config) {
       }
       // Team files and chat: a raw-body upload and long polls, so outside the JSON company route below.
       const teamRoute = path.match(/^\/api\/companies\/([0-9a-f-]{36})\/(files|chat|call)(?:\/([^/]+(?:\/share)?))?$/);
-      // Bot keys read team files too (list and download, what their maker may see); nothing else of the team routes.
-      if (teamRoute && (!user.bot_id || (teamRoute[2] === 'files' && req.method === 'GET' && !String(teamRoute[3] || '').includes('/')))) {
+      // Bot keys read team files too (list and download, what their maker may see); a full-scope key may also add, move and
+      // delete them (17/12: the web To-do's Files, as its maker). Never sharing links, chat or calls.
+      const botFiles = teamRoute && teamRoute[2] === 'files' && !String(teamRoute[3] || '').includes('/') && (req.method === 'GET' || (user.bot_scope === 'full' && ['POST', 'PATCH', 'DELETE'].includes(req.method)));
+      if (teamRoute && (!user.bot_id || botFiles)) {
         const companyId = teamRoute[1], kind = teamRoute[2], sub = teamRoute[3] || '';
         requireThat(!user.bot_id || companyId === user.bot_company, 403, 'This bot key belongs to another workspace.');
         const { rows: [member] } = await pool.query('SELECT * FROM manager_memberships WHERE company_id=$1 AND user_id=$2', [companyId, user.id]);

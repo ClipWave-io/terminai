@@ -56,6 +56,20 @@ export function TeamChat({ open, onClose, onUnread }: { open: boolean; onClose: 
   return <Team key={company.id} company={company.id} admin={company.role === 'owner' || company.role === 'admin'} open={open} onClose={onClose} onUnread={onUnread} />
 }
 
+/** The team's Files, shown as the To-do window's Files tab (17/12: moved there from the chat). */
+export function TeamFilesPanel({ onError }: { onError: (t: string) => void }): JSX.Element {
+  const [company, setCompany] = useState<{ id: string; role: string } | null | undefined>(undefined)
+  useEffect(() => {
+    let stop = false
+    const look = () => void Promise.all([window.term.workspace.state(), window.term.prefs.get()]).then(([s, p]) => { if (stop) return; const c = s.identity?.companies.find(x => x.id === p.workspaceId) ?? s.identity?.companies[0]; setCompany(c ? { id: c.id, role: c.role } : null) }).catch(() => { if (!stop) setCompany(null) })
+    window.addEventListener('workspace:changed', look)
+    look(); return () => { stop = true; window.removeEventListener('workspace:changed', look) }
+  }, [])
+  if (company === undefined) return <p className="tc-empty">Loading files…</p>
+  if (!company) return <p className="tc-empty">Sign in with Sync (people icon) to see the team's files.</p>
+  return <div className="tc-embedded"><Files key={company.id} company={company.id} admin={company.role === 'owner' || company.role === 'admin'} me={cache.get(`tc:${company.id}:me`, '')} onError={onError} /></div>
+}
+
 function Team({ company, admin, open, onClose, onUnread }: { company: string; admin: boolean; open: boolean; onClose: () => void; onUnread: (n: number) => void }): JSX.Element | null {
   // Its width: drag the left edge (double-click it for the default), kept on this Mac.
   const [width, setWidth] = useState<number>(() => cache.get('tc:width', 420))
@@ -206,7 +220,7 @@ function Team({ company, admin, open, onClose, onUnread }: { company: string; ad
     <header className="tc-head">
       <span className="tc-faces" aria-hidden="true">{(others.length ? others : people).slice(0, 4).map(p => <Avatar key={p.id} id={p.id} name={p.name} size={30} online={p.online} />)}</span>
       <div className="tc-who"><strong>{title}</strong><small className={typingNow.length ? 'typing' : ''}>{sub}</small></div>
-      <div className="tc-tabs" role="tablist">{(['chat', 'live', 'files', 'people'] as const).map(v => <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{v === 'chat' ? 'Chat' : v === 'live' ? 'Live' : v === 'files' ? 'Files' : 'People'}</button>)}</div>
+      <div className="tc-tabs" role="tablist">{(['chat', 'live', 'people'] as const).map(v => <button key={v} role="tab" aria-selected={view === v} className={view === v ? 'on' : ''} onClick={() => setView(v)}>{v === 'chat' ? 'Chat' : v === 'live' ? 'Live' : 'People'}</button>)}</div>
       {others.length > 0 && calls.phase === 'idle' && <span className="tc-calls">
         <button className="tc-x" title={`Voice call ${callTitle}`} aria-label="Voice call" onClick={() => void calls.start(false, dmWith)}><CallIcon n="phone" s={17} /></button>
         <button className="tc-x" title={`Video call ${callTitle}`} aria-label="Video call" onClick={() => void calls.start(true, dmWith)}><CallIcon n="video" s={17} /></button>
