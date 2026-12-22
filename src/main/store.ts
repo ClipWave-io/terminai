@@ -38,6 +38,8 @@ function hydrate(raw: unknown): Prefs {
     seenWelcome: p.seenWelcome === true,
     // The old built-in browser pane is gone: TerminAI Browser is the only browser, whatever was saved before.
     browserBeta: false,
+    // Off unless turned on in Settings: a browser running unasked costs memory and window-server work all day.
+    browserAtLaunch: p.browserAtLaunch === true,
     nightUpdates: p.nightUpdates !== false,
     newTabAgent: p.newTabAgent === 'codex' || p.newTabAgent === 'none' || p.newTabAgent === 'custom' ? p.newTabAgent : 'claude',
     newTabCommand: typeof p.newTabCommand === 'string' ? p.newTabCommand.replace(/[\r\n]/g, ' ').slice(0, 300) : '',
